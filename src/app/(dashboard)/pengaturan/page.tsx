@@ -1,0 +1,295 @@
+'use client';
+
+import { useState, useRef, useEffect } from 'react';
+import { useStore } from '@/store/useStore';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Upload, Trash2, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { supabase } from '@/lib/supabase';
+
+export default function PengaturanPage() {
+  const [mounted, setMounted] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const kopUrl = useStore((state) => state.kopUrl);
+  const setKopUrl = useStore((state) => state.setKopUrl);
+  const fetchKopUrl = useStore((state) => state.fetchKopUrl);
+  const ttdUrl = useStore((state) => state.ttdUrl);
+  const setTtdUrl = useStore((state) => state.setTtdUrl);
+  const fetchTtdUrl = useStore((state) => state.fetchTtdUrl);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const ttdInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setMounted(true);
+    fetchKopUrl();
+    fetchTtdUrl();
+  }, [fetchKopUrl, fetchTtdUrl]);
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('Ukuran gambar terlalu besar. Maksimal 2 MB.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from('arsip-pdf')
+        .upload('kop_surat.jpg', file, { upsert: true });
+      if (uploadError) throw uploadError;
+
+      const { data: publicData } = supabase.storage
+        .from('arsip-pdf')
+        .getPublicUrl('kop_surat.jpg');
+      if (publicData) {
+        setKopUrl(`${publicData.publicUrl}?t=${new Date().getTime()}`);
+      }
+      toast.success('Kop surat perusahaan berhasil diperbarui.');
+    } catch (err) {
+      console.error(err);
+      toast.error('Gagal mengunggah kop surat ke server.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    if (!confirm('Yakin ingin menghapus kop surat kustom dan kembali ke kop default?')) return;
+
+    setSaving(true);
+    try {
+      await supabase.storage.from('arsip-pdf').remove(['kop_surat.jpg']);
+      setKopUrl('');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      toast.info('Kop surat kustom telah dihapus.');
+    } catch {
+      toast.error('Gagal menghapus kop surat.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTtdChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('Ukuran gambar terlalu besar. Maksimal 2 MB.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from('arsip-pdf')
+        .upload('ttd.jpg', file, { upsert: true });
+      if (uploadError) throw uploadError;
+
+      const { data: publicData } = supabase.storage
+        .from('arsip-pdf')
+        .getPublicUrl('ttd.jpg');
+      if (publicData) {
+        setTtdUrl(`${publicData.publicUrl}?t=${new Date().getTime()}`);
+      }
+      toast.success('Gambar tanda tangan berhasil diperbarui.');
+    } catch (err) {
+      console.error(err);
+      toast.error('Gagal mengunggah tanda tangan ke server.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveTtd = async () => {
+    if (!confirm('Yakin ingin menghapus gambar tanda tangan dari dokumen cetakan?')) return;
+
+    setSaving(true);
+    try {
+      await supabase.storage.from('arsip-pdf').remove(['ttd.jpg']);
+      setTtdUrl('');
+      if (ttdInputRef.current) {
+        ttdInputRef.current.value = '';
+      }
+      toast.info('Gambar tanda tangan telah dihapus.');
+    } catch {
+      toast.error('Gagal menghapus tanda tangan.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!mounted) return null;
+
+  return (
+    <div className="space-y-6 max-w-4xl pb-8">
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+          Pengaturan Kop &amp; Tanda Tangan
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          Kelola gambar kop surat dan tanda tangan direktur untuk cetakan Invoice, Surat Jalan, dan Surat Penawaran.
+        </p>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg font-bold">Kop Surat Perusahaan</CardTitle>
+          <CardDescription>
+            Ditampilkan di bagian atas cetakan Faktur Penjualan. Disarankan rasio memanjang (sekitar 800-1000 px), format JPG/PNG maksimal 2 MB.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          {kopUrl ? (
+            <div className="space-y-4">
+              <div className="border border-border rounded-xl p-4 bg-white flex justify-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={kopUrl}
+                  alt="Pratinjau Kop Surat Perusahaan"
+                  width={647}
+                  height={108}
+                  className="max-h-32 w-auto object-contain"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={saving}
+                >
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Upload className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Ganti Kop Surat
+                </Button>
+                <Button type="button" variant="destructive" onClick={handleRemove} disabled={saving}>
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Hapus Kop Kustom
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="w-full border-2 border-dashed border-border rounded-xl p-8 flex flex-col items-center justify-center text-center hover:border-primary hover:bg-muted/50 transition-colors focus-visible:ring-2 focus-visible:ring-ring outline-none"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={saving}
+            >
+              <div className="w-11 h-11 rounded-lg bg-accent text-accent-foreground flex items-center justify-center mb-3">
+                <ImageIcon className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <span className="font-semibold text-base text-foreground mb-1">
+                Pilih gambar kop surat untuk diunggah
+              </span>
+              <span className="text-xs text-muted-foreground max-w-sm">
+                Bila belum diunggah, sistem otomatis memakai kop surat default PT Lontar Pratama Jaya.
+              </span>
+            </button>
+          )}
+
+          <label htmlFor="kop-file-input" className="sr-only">
+            Unggah berkas gambar kop surat
+          </label>
+          <input
+            id="kop-file-input"
+            type="file"
+            ref={fileInputRef}
+            className="hidden"
+            accept="image/png, image/jpeg"
+            onChange={handleFileChange}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg font-bold">Tanda Tangan Direktur (M. SOLEH)</CardTitle>
+          <CardDescription>
+            Ditampilkan di atas nama penanda tangan pada cetakan Invoice, Surat Jalan, dan Surat Penawaran. Gunakan latar putih bersih atau PNG transparan.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          {ttdUrl ? (
+            <div className="space-y-4">
+              <div className="border border-border rounded-xl p-4 bg-white flex justify-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={ttdUrl}
+                  alt="Pratinjau Tanda Tangan Direktur"
+                  width={200}
+                  height={96}
+                  className="max-h-24 w-auto object-contain mix-blend-multiply"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => ttdInputRef.current?.click()}
+                  disabled={saving}
+                >
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Upload className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Ganti Tanda Tangan
+                </Button>
+                <Button type="button" variant="destructive" onClick={handleRemoveTtd} disabled={saving}>
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Hapus Tanda Tangan
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="w-full border-2 border-dashed border-border rounded-xl p-8 flex flex-col items-center justify-center text-center hover:border-primary hover:bg-muted/50 transition-colors focus-visible:ring-2 focus-visible:ring-ring outline-none"
+              onClick={() => ttdInputRef.current?.click()}
+              disabled={saving}
+            >
+              <div className="w-11 h-11 rounded-lg bg-accent text-accent-foreground flex items-center justify-center mb-3">
+                <ImageIcon className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <span className="font-semibold text-base text-foreground mb-1">
+                Pilih gambar tanda tangan untuk diunggah
+              </span>
+              <span className="text-xs text-muted-foreground max-w-sm">
+                Format PNG transparan atau JPG berlatar putih (maksimal 2 MB).
+              </span>
+            </button>
+          )}
+
+          <label htmlFor="ttd-file-input" className="sr-only">
+            Unggah berkas gambar tanda tangan
+          </label>
+          <input
+            id="ttd-file-input"
+            type="file"
+            ref={ttdInputRef}
+            className="hidden"
+            accept="image/png, image/jpeg, image/jpg"
+            onChange={handleTtdChange}
+          />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
