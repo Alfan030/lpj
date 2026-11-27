@@ -7,9 +7,11 @@ import { supabase } from '@/lib/supabase';
 import { InvoiceA4Template } from '@/components/templates/InvoiceA4Template';
 import { SuratJalanA4Template } from '@/components/templates/SuratJalanA4Template';
 import { SuratPenawaranA4Template } from '@/components/templates/SuratPenawaranA4Template';
-import { Loader2, Printer, ArrowLeft, AlertCircle } from 'lucide-react';
+import { Loader2, Printer, ArrowLeft, AlertCircle, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useStore } from '@/store/useStore';
+import { downloadPdfByDocId } from '@/lib/downloadUnifiedPdf';
+import { toast } from 'sonner';
 
 export default function CetakPage() {
   const { id } = useParams();
@@ -129,9 +131,29 @@ export default function CetakPage() {
             {doc.tipe_dokumen} &bull; {doc.nomor_internal}
           </h1>
         </div>
-        <Button type="button" onClick={() => window.print()} className="font-semibold">
-          <Printer className="w-4 h-4" aria-hidden="true" /> Cetak / Simpan PDF
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={async () => {
+              try {
+                toast.info('Menyiapkan berkas PDF...');
+                await downloadPdfByDocId(
+                  doc.id,
+                  `${doc.tipe_dokumen}-${doc.nomor_internal.replace(/\//g, '_')}.pdf`
+                );
+              } catch (err: any) {
+                toast.error(err?.message || 'Gagal mengunduh PDF.');
+              }
+            }}
+            className="font-semibold"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" /> Unduh PDF
+          </Button>
+          <Button type="button" onClick={() => window.print()} className="font-semibold">
+            <Printer className="w-4 h-4" aria-hidden="true" /> Cetak Browser
+          </Button>
+        </div>
       </header>
 
       <main id="main-content" className="pt-6 sm:pt-8 overflow-x-auto px-4">

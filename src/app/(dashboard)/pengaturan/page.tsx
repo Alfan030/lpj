@@ -75,7 +75,9 @@ export default function PengaturanPage() {
         .from('arsip-pdf')
         .getPublicUrl('kop_surat.jpg');
       if (publicData) {
-        setKopUrl(`${publicData.publicUrl}?t=${new Date().getTime()}`);
+        const nextKop = `${publicData.publicUrl}?t=${new Date().getTime()}`;
+        setKopUrl(nextKop);
+        await updateCompanySettings({ letterhead_url: publicData.publicUrl } as any);
       }
       toast.success('Kop surat perusahaan berhasil diperbarui.');
     } catch (err) {
@@ -93,6 +95,7 @@ export default function PengaturanPage() {
     try {
       await supabase.storage.from('arsip-pdf').remove(['kop_surat.jpg']);
       setKopUrl('');
+      await updateCompanySettings({ letterhead_url: '' } as any);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -124,7 +127,9 @@ export default function PengaturanPage() {
         .from('arsip-pdf')
         .getPublicUrl('ttd.jpg');
       if (publicData) {
-        setTtdUrl(`${publicData.publicUrl}?t=${new Date().getTime()}`);
+        const nextTtd = `${publicData.publicUrl}?t=${new Date().getTime()}`;
+        setTtdUrl(nextTtd);
+        await updateCompanySettings({ signature_url: publicData.publicUrl } as any);
       }
       toast.success('Gambar tanda tangan berhasil diperbarui.');
     } catch (err) {
@@ -142,6 +147,7 @@ export default function PengaturanPage() {
     try {
       await supabase.storage.from('arsip-pdf').remove(['ttd.jpg']);
       setTtdUrl('');
+      await updateCompanySettings({ signature_url: '' } as any);
       if (ttdInputRef.current) {
         ttdInputRef.current.value = '';
       }

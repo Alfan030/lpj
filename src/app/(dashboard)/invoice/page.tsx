@@ -9,6 +9,7 @@ import { DynamicInvoiceTable, InvoiceItem } from '@/components/forms/DynamicInvo
 import { InvoiceA4Template } from '@/components/templates/InvoiceA4Template';
 import { AutoScalePreview } from '@/components/AutoScalePreview';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
+import { archivePdfForDocId, downloadDraftPdf } from '@/lib/downloadUnifiedPdf';
 import { Download, FileText, Save, Loader2, Printer, Eye, Edit3 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -82,49 +83,9 @@ export default function InvoicePage() {
     }
 
     setSaving(true);
-    let fileUrl = null;
 
     try {
-      const element = document.getElementById('invoice-a4-template');
-      if (element) {
-        toast.info('Mengarsipkan berkas PDF ke penyimpanan cloud...');
-        const { toJpeg } = await import('html-to-image');
-        const jspdfModule = await import('jspdf');
-        const jsPDF = jspdfModule.jsPDF ?? jspdfModule.default;
-
-        const dataUrl = await toJpeg(element, {
-          quality: 0.85,
-          backgroundColor: '#ffffff',
-          pixelRatio: 1.5,
-        });
-        const pdf = new jsPDF('p', 'mm', 'a4');
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = pdf.internal.pageSize.getHeight();
-        const imgWidth = element.offsetWidth;
-        const imgHeight = element.offsetHeight;
-        const ratio = Math.min(pdfWidth / imgWidth, pdfHeight / imgHeight);
-        const imgX = (pdfWidth - imgWidth * ratio) / 2;
-
-        pdf.addImage(dataUrl, 'JPEG', imgX, 0, imgWidth * ratio, imgHeight * ratio);
-        const pdfBlob = pdf.output('blob');
-
-        const fileName = `Invoice-${invoiceNo.replace(/\//g, '_')}-${Date.now()}.pdf`;
-        const { supabase } = await import('@/lib/supabase');
-
-        const { error: uploadError } = await supabase.storage
-          .from('arsip-pdf')
-          .upload(fileName, pdfBlob, { contentType: 'application/pdf', upsert: true });
-
-        if (uploadError) {
-          console.error('Upload PDF Error:', uploadError);
-          toast.error('Gagal mengunggah PDF, menyimpan catatan tanpa lampiran...');
-        } else {
-          const { data: publicData } = supabase.storage.from('arsip-pdf').getPublicUrl(fileName);
-          fileUrl = publicData?.publicUrl || null;
-        }
-      }
-
-      await saveDocument({
+      const savedDoc = await saveDocument({
         nomor_internal: invoiceNo,
         tanggal_dokumen: date,
         tipe_dokumen: 'Invoice',
@@ -135,7 +96,7 @@ export default function InvoicePage() {
         ppn_rate: ppnRate,
         ppn_amount: calc.ppnAmount,
         grand_total: calc.grandTotal,
-        file_url: fileUrl,
+        file_url: null,
         kategori_akun: kategoriAkun,
         metadata: {
           salesDiscount: calc.salesDiscount,
@@ -152,6 +113,11 @@ export default function InvoicePage() {
             diskon: i.diskon,
           })),
       });
+
+      if (savedDoc?.id) {
+        toast.info('Mengarsipkan berkas PDF resmi ke penyimpanan cloud...');
+        await archivePdfForDocId(savedDoc.id);
+      }
       toast.success('Invoice dan arsip PDF berhasil disimpan.');
     } catch (err) {
       console.error(err);
@@ -167,33 +133,42 @@ export default function InvoicePage() {
       return;
     }
 
-    const element = document.getElementById('invoice-a4-template');
-    if (!element) return;
-
     toast.info('Menyiapkan berkas PDF Invoice...');
 
     try {
-      const { toJpeg } = await import('html-to-image');
-      const jspdfModule = await import('jspdf');
-      const jsPDF = jspdfModule.jsPDF ?? jspdfModule.default;
-
-      const dataUrl = await toJpeg(element, {
-        quality: 0.85,
-        backgroundColor: '#ffffff',
-        pixelRatio: 1.5,
-      });
-
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-
-      const imgWidth = element.offsetWidth;
-      const imgHeight = element.offsetHeight;
-      const ratio = Math.min(pdfWidth / imgWidth, pdfHeight / imgHeight);
-      const imgX = (pdfWidth - imgWidth * ratio) / 2;
-
-      pdf.addImage(dataUrl, 'JPEG', imgX, 0, imgWidth * ratio, imgHeight * ratio);
-      pdf.save(`Invoice-${invoiceNo.replace(/\//g, '_')}.pdf`);
+      await downloadDraftPdf(
+        {
+          docType: 'invoice',
+          docNumber: invoiceNo,
+          docDate: date,
+          poNumber: poNumber || null,
+          poDate: poDate || null,
+          client: {
+            name: selectedClient.nama,
+            address: selectedClient.alamat || '-',
+            npwp: selectedClient.npwp || '',
+          },
+          items: items
+            .filter((i) => i.nama.trim())
+            .map((i) => ({
+              description: i.nama,
+              qty: i.qty,
+              unit: i.satuan || 'Pcs',
+              unitPrice: i.harga,
+              itemDiscount: i.diskon,
+              isLuxuryGoods: i.isLuxuryGoods || ppnRate === 12,
+            })),
+          ppnRate,
+          salesDiscount,
+          downPaymentOrDeduction: globalDiscount,
+          subtotal: calc.subtotal,
+          dppNilaiLain: calc.dppNilaiLain,
+          ppnAmount: calc.ppnAmount,
+          grandTotal: calc.grandTotal,
+          terbilang: calc.terbilang,
+        },
+        `Invoice-${invoiceNo.replace(/\//g, '_')}.pdf`
+      );
 
       toast.success('Berkas PDF Invoice berhasil diunduh.');
     } catch (err) {

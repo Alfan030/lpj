@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
 import { createDocumentImageResponse } from '@/lib/documentRenderer';
+import { resolveCompanyBrandingAssets } from '@/lib/unifiedPdfGenerator';
 import { supabaseBotDb } from '@/lib/telegramBotDb';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 export async function GET(req: Request) {
-  const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  const expectedSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
   const providedSecret = req.headers.get('x-internal-preview-secret');
 
   if (expectedSecret && providedSecret !== expectedSecret) {
@@ -21,5 +25,6 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Draft tidak ditemukan' }, { status: 404 });
   }
 
-  return createDocumentImageResponse(doc);
+  const branding = await resolveCompanyBrandingAssets();
+  return createDocumentImageResponse(doc, branding);
 }

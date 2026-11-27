@@ -8,6 +8,7 @@ import { ClientSelector } from '@/components/forms/ClientSelector';
 import { SuratJalanTable, SuratJalanItem } from '@/components/forms/SuratJalanTable';
 import { SuratJalanA4Template } from '@/components/templates/SuratJalanA4Template';
 import { AutoScalePreview } from '@/components/AutoScalePreview';
+import { archivePdfForDocId, downloadDraftPdf } from '@/lib/downloadUnifiedPdf';
 import { Download, Truck, Save, Loader2, Printer, FileText, Eye, Edit3 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
@@ -87,47 +88,9 @@ export default function SuratJalanPage() {
     }
 
     setSaving(true);
-    let fileUrl = null;
 
     try {
-      const element = document.getElementById('surat-jalan-a4-template');
-      if (element) {
-        toast.info('Mengarsipkan berkas PDF Surat Jalan...');
-        const { toJpeg } = await import('html-to-image');
-        const jspdfModule = await import('jspdf');
-        const jsPDF = jspdfModule.jsPDF ?? jspdfModule.default;
-
-        const dataUrl = await toJpeg(element, {
-          quality: 0.85,
-          backgroundColor: '#ffffff',
-          pixelRatio: 1.5,
-        });
-        const pdf = new jsPDF('l', 'mm', [240, 140]);
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = pdf.internal.pageSize.getHeight();
-        const imgWidth = element.offsetWidth;
-        const imgHeight = element.offsetHeight;
-        const ratio = Math.min(pdfWidth / imgWidth, pdfHeight / imgHeight);
-        const imgX = (pdfWidth - imgWidth * ratio) / 2;
-
-        pdf.addImage(dataUrl, 'JPEG', imgX, 0, imgWidth * ratio, imgHeight * ratio);
-        const pdfBlob = pdf.output('blob');
-
-        const fileName = `SuratJalan-${suratNo.replace(/\//g, '_')}-${Date.now()}.pdf`;
-        const { error: uploadError } = await supabase.storage
-          .from('arsip-pdf')
-          .upload(fileName, pdfBlob, { contentType: 'application/pdf', upsert: true });
-
-        if (uploadError) {
-          console.error('Upload PDF Error:', uploadError);
-          toast.error('Gagal mengunggah PDF, menyimpan catatan tanpa lampiran...');
-        } else {
-          const { data: publicData } = supabase.storage.from('arsip-pdf').getPublicUrl(fileName);
-          fileUrl = publicData?.publicUrl || null;
-        }
-      }
-
-      await saveDocument({
+      const savedDoc = await saveDocument({
         nomor_internal: suratNo,
         tanggal_dokumen: date,
         tipe_dokumen: 'Surat Jalan',
@@ -138,7 +101,7 @@ export default function SuratJalanPage() {
         ppn_rate: 0,
         ppn_amount: 0,
         grand_total: 0,
-        file_url: fileUrl,
+        file_url: null,
         related_invoice_id: selectedInvoiceId,
         items: items
           .filter((i) => i.nama.trim())
@@ -151,6 +114,11 @@ export default function SuratJalanPage() {
             diskon: 0,
           })),
       });
+
+      if (savedDoc?.id) {
+        toast.info('Mengarsipkan berkas PDF resmi Surat Jalan...');
+        await archivePdfForDocId(savedDoc.id);
+      }
       toast.success('Surat Jalan disimpan dan stok barang otomatis diperbarui.');
       setSelectedInvoiceId(null);
 
@@ -182,33 +150,37 @@ export default function SuratJalanPage() {
       return;
     }
 
-    const element = document.getElementById('surat-jalan-a4-template');
-    if (!element) return;
-
     toast.info('Menyiapkan berkas PDF Surat Jalan...');
 
     try {
-      const { toJpeg } = await import('html-to-image');
-      const jspdfModule = await import('jspdf');
-      const jsPDF = jspdfModule.jsPDF ?? jspdfModule.default;
-
-      const dataUrl = await toJpeg(element, {
-        quality: 0.85,
-        backgroundColor: '#ffffff',
-        pixelRatio: 1.5,
-      });
-
-      const pdf = new jsPDF('l', 'mm', [240, 140]);
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-
-      const imgWidth = element.offsetWidth;
-      const imgHeight = element.offsetHeight;
-      const ratio = Math.min(pdfWidth / imgWidth, pdfHeight / imgHeight);
-      const imgX = (pdfWidth - imgWidth * ratio) / 2;
-
-      pdf.addImage(dataUrl, 'JPEG', imgX, 0, imgWidth * ratio, imgHeight * ratio);
-      pdf.save(`SuratJalan-${suratNo.replace(/\//g, '_')}.pdf`);
+      await downloadDraftPdf(
+        {
+          docType: 'surat_jalan',
+          docNumber: suratNo,
+          docDate: date,
+          poNumber: poNumber || null,
+          poDate: poDate || null,
+          client: {
+            name: selectedClient.nama,
+            address: selectedClient.alamat || '-',
+            npwp: selectedClient.npwp || '',
+          },
+          items: items
+            .filter((i) => i.nama.trim())
+            .map((i) => ({
+              description: i.nama,
+              qty: i.qty,
+              unit: i.satuan || 'Pcs',
+              unitPrice: 0,
+              notes: i.keterangan || '',
+            })),
+          suratJalanMeta: {
+            pengirim,
+            penerima: penerima || selectedClient.nama,
+          },
+        },
+        `SuratJalan-${suratNo.replace(/\//g, '_')}.pdf`
+      );
 
       toast.success('Berkas PDF Surat Jalan berhasil diunduh.');
     } catch (err) {

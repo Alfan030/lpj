@@ -15,11 +15,18 @@ function copyCookiesAndCacheHeaders(source: NextResponse, target: NextResponse) 
 export async function updateSession(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Wajib kecualikan webhook Telegram & preview PNG dari pengecekan cookie/sesi login
+  // Wajib kecualikan webhook Telegram, preview gambar, serta panggilan PDF internal ber-secret
+  const expectedSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+  const internalSecret = (request.headers.get('x-internal-preview-secret') || '').trim();
+  const isInternalPdfCall =
+    Boolean(expectedSecret && internalSecret === expectedSecret) &&
+    /^\/api\/documents\/[^/]+\/pdf$/.test(pathname);
+
   if (
     pathname === '/api/telegram' ||
     pathname.startsWith('/api/telegram/') ||
-    pathname.startsWith('/api/documents/preview-')
+    pathname.startsWith('/api/documents/preview-') ||
+    isInternalPdfCall
   ) {
     return NextResponse.next({ request });
   }

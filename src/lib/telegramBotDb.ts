@@ -339,6 +339,23 @@ export const supabaseBotDb: BotDbAdapter = {
     const docDate = new Date().toISOString().split('T')[0];
     const docNumber = await buildNextDocNumber(sb, payload.docType, payload.clientName, company);
 
+    let clientAddress = '-';
+    let clientNpwp = '';
+    try {
+      const { data: matchedClient } = await sb
+        .from('clients')
+        .select('alamat_lengkap, npwp')
+        .ilike('nama_perusahaan', String(payload.clientName || '').trim())
+        .limit(1)
+        .maybeSingle();
+      if (matchedClient) {
+        clientAddress = matchedClient.alamat_lengkap || '-';
+        clientNpwp = matchedClient.npwp || '';
+      }
+    } catch {
+      // Abaikan jika gagal mengambil detail klien
+    }
+
     const isSj = payload.docType === 'surat_jalan';
     const renderPayload: RenderDocPayload = {
       docType: payload.docType,
@@ -347,6 +364,8 @@ export const supabaseBotDb: BotDbAdapter = {
       companyName: company.companyName,
       companyAddress: company.address,
       clientName: payload.clientName,
+      clientAddress,
+      clientNpwp,
       items: payload.items,
       subtotal: isSj ? 0 : payload.subtotal,
       salesDiscount: isSj ? 0 : payload.salesDiscount,
@@ -442,13 +461,15 @@ export const supabaseBotDb: BotDbAdapter = {
     let clientId: number | null = null;
     const { data: existingClient } = await sb
       .from('clients')
-      .select('id')
+      .select('id, alamat_lengkap, npwp')
       .ilike('nama_perusahaan', draft.clientName.trim())
       .limit(1)
       .maybeSingle();
 
     if (existingClient?.id) {
       clientId = Number(existingClient.id);
+      draft.clientAddress = existingClient.alamat_lengkap || draft.clientAddress || '-';
+      draft.clientNpwp = existingClient.npwp || draft.clientNpwp || '';
     } else {
       const { data: newClient, error: clientErr } = await sb
         .from('clients')

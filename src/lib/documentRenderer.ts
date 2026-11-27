@@ -1,6 +1,11 @@
 import React from 'react';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { ImageResponse } from '@vercel/og';
+import {
+  formatDateIndo,
+  generateUnifiedPdfBytes,
+  resolveCompanyBrandingAssets,
+  type CompanyBrandingAssets,
+} from '@/lib/unifiedPdfGenerator';
 
 export interface RenderDocPayload {
   docType: 'invoice' | 'surat_jalan' | 'penawaran';
@@ -9,155 +14,89 @@ export interface RenderDocPayload {
   companyName: string;
   companyAddress: string;
   clientName: string;
-  items: { description: string; qty: number; unitPrice: number }[];
+  clientAddress?: string;
+  clientNpwp?: string;
+  poNumber?: string;
+  poDate?: string;
+  items: { description: string; qty: number; unit?: string; unitPrice: number; notes?: string }[];
   subtotal: number;
   salesDiscount: number;
   dppNilaiLain: number;
   ppnAmount: number;
   grandTotal: number;
   terbilang: string;
+  penawaranMeta?: {
+    lampiran?: string;
+    hal?: string;
+    syaratPenyerahan?: string;
+    waktuPengiriman?: string;
+    offerValidity?: string;
+    pembayaran?: string;
+  };
 }
 
-const DOC_TITLES: Record<RenderDocPayload['docType'], string> = {
-  invoice: 'INVOICE PENAGIHAN',
-  surat_jalan: 'SURAT JALAN PENGIRIMAN',
-  penawaran: 'SURAT PENAWARAN HARGA',
-};
+const fmtNum = (n: number) => Math.round(n || 0).toLocaleString('id-ID');
 
-const fmtRp = (n: number) => `Rp${Math.round(n).toLocaleString('id-ID')}`;
-
+/**
+ * Delegasikan pembuatan PDF final ke unifiedPdfGenerator agar 100% identik antara Bot Telegram & Web.
+ */
 export async function generateApprovedPdfBytes(doc: RenderDocPayload): Promise<Uint8Array> {
-  const pdf = await PDFDocument.create();
-  const page = pdf.addPage([595.28, 841.89]); // A4 portrait
-  const fontRegular = await pdf.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
-
-  const { height } = page.getSize();
-  let y = height - 54;
-
-  page.drawText(doc.companyName.toUpperCase(), {
-    x: 48,
-    y,
-    size: 15,
-    font: fontBold,
-    color: rgb(0.06, 0.09, 0.16),
+  return generateUnifiedPdfBytes({
+    docType: doc.docType,
+    docNumber: doc.docNumber,
+    docDate: doc.docDate,
+    poNumber: doc.poNumber,
+    poDate: doc.poDate,
+    client: {
+      name: doc.clientName,
+      address: doc.clientAddress || '-',
+      npwp: doc.clientNpwp || '',
+    },
+    items: doc.items.map((it) => ({
+      description: it.description,
+      qty: it.qty,
+      unit: it.unit || 'Pcs',
+      unitPrice: it.unitPrice,
+      notes: it.notes || '',
+    })),
+    ppnRate: doc.ppnAmount > 0 ? 11 : 0,
+    salesDiscount: doc.salesDiscount,
+    subtotal: doc.subtotal,
+    dppNilaiLain: doc.dppNilaiLain,
+    ppnAmount: doc.ppnAmount,
+    grandTotal: doc.grandTotal,
+    terbilang: doc.terbilang,
+    penawaranMeta: doc.penawaranMeta,
   });
-  y -= 16;
-  page.drawText(doc.companyAddress, {
-    x: 48,
-    y,
-    size: 9.5,
-    font: fontRegular,
-    color: rgb(0.28, 0.33, 0.41),
-  });
-  y -= 18;
-  page.drawLine({
-    start: { x: 48, y },
-    end: { x: 547, y },
-    thickness: 1.5,
-    color: rgb(0.11, 0.3, 0.85),
-  });
-
-  y -= 28;
-  page.drawText(DOC_TITLES[doc.docType], {
-    x: 48,
-    y,
-    size: 14,
-    font: fontBold,
-    color: rgb(0.11, 0.3, 0.85),
-  });
-  y -= 20;
-  page.drawText(`No. Dokumen : ${doc.docNumber}`, { x: 48, y, size: 10, font: fontBold });
-  page.drawText(`Tanggal : ${doc.docDate}`, { x: 380, y, size: 10, font: fontRegular });
-  y -= 16;
-  page.drawText(`Kepada Yth. : ${doc.clientName}`, { x: 48, y, size: 10, font: fontRegular });
-
-  y -= 28;
-  page.drawRectangle({
-    x: 48,
-    y: y - 4,
-    width: 499,
-    height: 20,
-    color: rgb(0.94, 0.96, 0.98),
-  });
-  page.drawText('No', { x: 54, y: y + 2, size: 9.5, font: fontBold });
-  page.drawText('Uraian Barang / Jasa', { x: 84, y: y + 2, size: 9.5, font: fontBold });
-  page.drawText('Qty', { x: 320, y: y + 2, size: 9.5, font: fontBold });
-  if (doc.docType !== 'surat_jalan') {
-    page.drawText('Harga Satuan', { x: 370, y: y + 2, size: 9.5, font: fontBold });
-    page.drawText('Jumlah', { x: 465, y: y + 2, size: 9.5, font: fontBold });
-  }
-
-  y -= 22;
-  doc.items.forEach((item, idx) => {
-    const lineTotal = item.qty * item.unitPrice;
-    page.drawText(String(idx + 1), { x: 54, y, size: 9.5, font: fontRegular });
-    page.drawText(item.description.slice(0, 42), { x: 84, y, size: 9.5, font: fontRegular });
-    page.drawText(String(item.qty), { x: 320, y, size: 9.5, font: fontRegular });
-    if (doc.docType !== 'surat_jalan') {
-      page.drawText(fmtRp(item.unitPrice), { x: 370, y, size: 9.5, font: fontRegular });
-      page.drawText(fmtRp(lineTotal), { x: 465, y, size: 9.5, font: fontRegular });
-    }
-    y -= 18;
-  });
-
-  if (doc.docType !== 'surat_jalan') {
-    y -= 12;
-    page.drawLine({
-      start: { x: 310, y: y + 10 },
-      end: { x: 547, y: y + 10 },
-      thickness: 0.8,
-      color: rgb(0.8, 0.84, 0.88),
-    });
-    const summaryRows: [string, string][] = [
-      ['Subtotal', fmtRp(doc.subtotal)],
-      ['Diskon Penjualan', `- ${fmtRp(doc.salesDiscount)}`],
-      ['DPP Nilai Lain (11/12)', fmtRp(doc.dppNilaiLain)],
-      ['PPN 12% (Efektif 11%)', fmtRp(doc.ppnAmount)],
-    ];
-    for (const [label, val] of summaryRows) {
-      page.drawText(label, { x: 315, y, size: 9.5, font: fontRegular });
-      page.drawText(val, { x: 455, y, size: 9.5, font: fontRegular });
-      y -= 16;
-    }
-    page.drawText('TOTAL TAGIHAN', {
-      x: 315,
-      y,
-      size: 10.5,
-      font: fontBold,
-      color: rgb(0.11, 0.3, 0.85),
-    });
-    page.drawText(fmtRp(doc.grandTotal), {
-      x: 455,
-      y,
-      size: 10.5,
-      font: fontBold,
-      color: rgb(0.11, 0.3, 0.85),
-    });
-    y -= 24;
-    page.drawText(`Terbilang: ${doc.terbilang}`, {
-      x: 48,
-      y,
-      size: 9.5,
-      font: fontBold,
-      color: rgb(0.15, 0.2, 0.28),
-    });
-  }
-
-  y -= 44;
-  page.drawText('Disetujui & dicetak otomatis melalui LontarERP Bot (Tersinkronisasi ke Web)', {
-    x: 48,
-    y,
-    size: 8.5,
-    font: fontRegular,
-    color: rgb(0.45, 0.5, 0.58),
-  });
-
-  return pdf.save();
 }
 
-export function createDocumentImageResponse(doc: RenderDocPayload): ImageResponse {
+/**
+ * Render Preview 800px yang mereplikasi tata letak, warna header (#b8d1e0 / #f3f4f6),
+ * Kop Surat asli, Terbilang, Rekening Bank, dan TTD Direktur sesuai PDF final Web.
+ */
+export function createDocumentImageResponse(
+  doc: RenderDocPayload,
+  branding?: CompanyBrandingAssets
+): ImageResponse {
   const isSj = doc.docType === 'surat_jalan';
+  const isSp = doc.docType === 'penawaran';
+  const formattedDate = formatDateIndo(doc.docDate);
+
+  const compName = branding?.companyName || doc.companyName;
+  const compAddr = branding?.address || doc.companyAddress;
+  const compPhone = branding?.phone || '085101423118';
+  const compEmail = branding?.email || 'lontarpratamajaya@gmail.com';
+  const directorName = branding?.directorName || 'M. SOLEH';
+  const bankName = branding?.bankName || 'BCA';
+  const bankHolder = branding?.bankAccountHolder || compName.toUpperCase();
+  const bankNo = branding?.bankAccountNumber || '4540308492';
+
+  const kopSrc = branding?.letterheadDataUri || null;
+  const logoSrc = branding?.logoDataUri || null;
+  const sigSrc = branding?.signatureDataUri || null;
+
+  const docTitle = isSj ? 'SURAT JALAN' : isSp ? 'SURAT PENAWARAN' : 'FAKTUR PENJUALAN';
+  const tableHeaderBg = doc.docType === 'invoice' ? '#b8d1e0' : '#f3f4f6';
 
   return new ImageResponse(
     React.createElement(
@@ -169,216 +108,417 @@ export function createDocumentImageResponse(doc: RenderDocPayload): ImageRespons
           display: 'flex',
           flexDirection: 'column',
           backgroundColor: '#ffffff',
-          padding: '44px 48px',
+          padding: isSj ? '28px 36px' : '36px 44px',
           fontFamily: 'sans-serif',
-          color: '#0f172a',
+          color: '#000000',
           position: 'relative',
         },
       },
-      // Watermark DRAFT PREVIEW
+      // Watermark halus DRAFT PREVIEW
       React.createElement(
         'div',
         {
           style: {
             position: 'absolute',
-            top: '38%',
-            left: '16%',
-            fontSize: 64,
+            top: isSj ? '34%' : '42%',
+            left: '17%',
+            fontSize: 58,
             fontWeight: 800,
-            color: 'rgba(29, 78, 216, 0.08)',
-            transform: 'rotate(-20deg)',
+            color: 'rgba(15, 23, 42, 0.06)',
+            transform: 'rotate(-18deg)',
             letterSpacing: '6px',
             display: 'flex',
           },
         },
         'DRAFT PREVIEW'
       ),
-      // Header Kop
+      // Header Kop Surat (Invoice memakai Kop penuh; SJ & Penawaran memakai Logo + #002B5B)
+      doc.docType === 'invoice' && kopSrc
+        ? React.createElement(
+            'div',
+            {
+              style: {
+                display: 'flex',
+                justifyContent: 'center',
+                borderBottom: '2px solid #000000',
+                paddingBottom: 10,
+                marginBottom: 16,
+              },
+            },
+            React.createElement('img', {
+              src: kopSrc,
+              style: { height: 78, objectFit: 'contain' },
+            })
+          )
+        : React.createElement(
+            'div',
+            {
+              style: {
+                display: 'flex',
+                alignItems: 'center',
+                borderBottom: isSj ? 'none' : '2px solid #000000',
+                paddingBottom: isSj ? 6 : 10,
+                marginBottom: 14,
+              },
+            },
+            logoSrc
+              ? React.createElement('img', {
+                  src: logoSrc,
+                  style: { width: 64, height: 60, objectFit: 'contain', marginRight: 12 },
+                })
+              : null,
+            React.createElement(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column' } },
+              React.createElement(
+                'div',
+                { style: { fontSize: 21, fontWeight: 800, color: '#002B5B', display: 'flex' } },
+                compName.toUpperCase()
+              ),
+              React.createElement(
+                'div',
+                { style: { fontSize: 12, color: '#1e293b', display: 'flex' } },
+                compAddr
+              ),
+              React.createElement(
+                'div',
+                { style: { fontSize: 11.5, color: '#1e293b', display: 'flex' } },
+                `Telp. ${compPhone}  |  E-mail: ${compEmail}`
+              )
+            )
+          ),
+      // Judul Dokumen
       React.createElement(
         'div',
         {
           style: {
             display: 'flex',
-            flexDirection: 'column',
-            borderBottom: '3px solid #1d4ed8',
-            paddingBottom: 14,
-            marginBottom: 20,
+            justifyContent: 'center',
+            marginBottom: 12,
           },
         },
         React.createElement(
           'div',
-          { style: { fontSize: 24, fontWeight: 800, color: '#0f172a', display: 'flex' } },
-          doc.companyName.toUpperCase()
-        ),
-        React.createElement(
-          'div',
-          { style: { fontSize: 13, color: '#1e293b', marginTop: 4, display: 'flex' } },
-          doc.companyAddress
+          {
+            style: {
+              fontSize: 18,
+              fontWeight: 800,
+              textDecoration: 'underline',
+              display: 'flex',
+            },
+          },
+          docTitle
         )
       ),
-      // Title + Meta
+      // Baris Nomor & Tanggal
       React.createElement(
         'div',
         {
           style: {
             display: 'flex',
             justifyContent: 'space-between',
-            alignItems: 'flex-start',
-            marginBottom: 20,
+            fontSize: 13,
+            marginBottom: 12,
           },
         },
         React.createElement(
           'div',
-          { style: { display: 'flex', flexDirection: 'column' } },
-          React.createElement(
-            'div',
-            { style: { fontSize: 20, fontWeight: 800, color: '#1d4ed8', display: 'flex' } },
-            DOC_TITLES[doc.docType]
-          ),
-          React.createElement(
-            'div',
-            { style: { fontSize: 14, marginTop: 6, fontWeight: 700, display: 'flex' } },
-            `No: ${doc.docNumber}`
-          ),
-          React.createElement(
-            'div',
-            { style: { fontSize: 14, marginTop: 4, display: 'flex' } },
-            `Kepada Yth: ${doc.clientName}`
-          )
+          { style: { fontWeight: 700, display: 'flex' } },
+          `${doc.docType === 'invoice' ? 'Invoice' : 'No'} : ${doc.docNumber}`
         ),
         React.createElement(
           'div',
-          { style: { fontSize: 14, color: '#334155', display: 'flex' } },
-          `Tanggal: ${doc.docDate}`
+          { style: { fontWeight: isSp ? 700 : 400, display: 'flex' } },
+          isSp ? `Surabaya, ${formattedDate}` : `Tanggal: ${formattedDate}`
         )
       ),
-      // Table Header
+      // Kotak Kepada Yth
       React.createElement(
         'div',
         {
           style: {
             display: 'flex',
-            backgroundColor: '#f1f5f9',
-            padding: '10px 12px',
-            fontWeight: 700,
-            fontSize: 13,
-            borderTop: '1px solid #cbd5e1',
-            borderBottom: '1px solid #cbd5e1',
+            flexDirection: 'column',
+            border: doc.docType === 'invoice' ? '1px solid #000000' : 'none',
+            padding: doc.docType === 'invoice' ? '8px 10px' : '0',
+            width: '320px',
+            fontSize: 12.5,
+            marginBottom: 14,
           },
         },
-        React.createElement('div', { style: { width: '40px', display: 'flex' } }, 'No'),
-        React.createElement('div', { style: { flex: 1, display: 'flex' } }, 'Uraian Barang / Jasa'),
-        React.createElement('div', { style: { width: '70px', textAlign: 'right', display: 'flex', justifyContent: 'flex-end' } }, 'Qty'),
-        !isSj
-          ? React.createElement('div', { style: { width: '130px', textAlign: 'right', display: 'flex', justifyContent: 'flex-end' } }, 'Harga Satuan')
-          : null,
-        !isSj
-          ? React.createElement('div', { style: { width: '140px', textAlign: 'right', display: 'flex', justifyContent: 'flex-end' } }, 'Jumlah')
+        React.createElement('div', { style: { fontWeight: 700, display: 'flex' } }, 'Kepada Yth.'),
+        React.createElement(
+          'div',
+          { style: { fontWeight: 700, marginTop: 2, display: 'flex' } },
+          doc.clientName
+        ),
+        doc.clientAddress && doc.clientAddress !== '-'
+          ? React.createElement(
+              'div',
+              { style: { marginTop: 2, display: 'flex' } },
+              doc.clientAddress
+            )
           : null
       ),
-      // Table Rows
+      // Tabel Header
       React.createElement(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', marginBottom: 20 } },
-        ...doc.items.slice(0, 10).map((it, idx) =>
+        {
+          style: {
+            display: 'flex',
+            backgroundColor: tableHeaderBg,
+            border: '1px solid #000000',
+            fontWeight: 700,
+            fontSize: 12,
+            padding: '6px 8px',
+          },
+        },
+        React.createElement('div', { style: { width: '36px', display: 'flex' } }, 'NO.'),
+        React.createElement('div', { style: { width: '74px', display: 'flex' } }, 'QTY'),
+        React.createElement('div', { style: { flex: 1, display: 'flex' } }, isSj ? 'NAMA BARANG' : 'URAIAN'),
+        !isSj
+          ? React.createElement(
+              'div',
+              { style: { width: '126px', display: 'flex', justifyContent: 'flex-end' } },
+              'HARGA SATUAN'
+            )
+          : null,
+        !isSj
+          ? React.createElement(
+              'div',
+              { style: { width: '132px', display: 'flex', justifyContent: 'flex-end' } },
+              'TOTAL HARGA'
+            )
+          : React.createElement(
+              'div',
+              { style: { width: '150px', display: 'flex' } },
+              'KETERANGAN'
+            )
+      ),
+      // Baris Item
+      React.createElement(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            borderLeft: '1px solid #000000',
+            borderRight: '1px solid #000000',
+            borderBottom: '1px solid #000000',
+          },
+        },
+        ...doc.items.slice(0, 8).map((it, idx) =>
           React.createElement(
             'div',
             {
               key: String(idx),
               style: {
                 display: 'flex',
-                padding: '9px 12px',
-                fontSize: 13,
-                borderBottom: '1px solid #e2e8f0',
+                padding: '6px 8px',
+                fontSize: 12.5,
+                borderBottom: isSj || isSp ? '1px solid #cbd5e1' : 'none',
               },
             },
-            React.createElement('div', { style: { width: '40px', display: 'flex' } }, String(idx + 1)),
+            React.createElement('div', { style: { width: '36px', display: 'flex' } }, String(idx + 1)),
+            React.createElement(
+              'div',
+              { style: { width: '74px', display: 'flex' } },
+              `${it.qty} ${it.unit || 'Pcs'}`
+            ),
             React.createElement('div', { style: { flex: 1, display: 'flex' } }, it.description),
-            React.createElement('div', { style: { width: '70px', display: 'flex', justifyContent: 'flex-end' } }, String(it.qty)),
             !isSj
-              ? React.createElement('div', { style: { width: '130px', display: 'flex', justifyContent: 'flex-end' } }, fmtRp(it.unitPrice))
+              ? React.createElement(
+                  'div',
+                  { style: { width: '126px', display: 'flex', justifyContent: 'space-between', paddingLeft: 8 } },
+                  React.createElement('span', null, 'Rp'),
+                  React.createElement('span', null, fmtNum(it.unitPrice))
+                )
               : null,
             !isSj
-              ? React.createElement('div', { style: { width: '140px', fontWeight: 700, display: 'flex', justifyContent: 'flex-end' } }, fmtRp(it.qty * it.unitPrice))
-              : null
+              ? React.createElement(
+                  'div',
+                  { style: { width: '132px', display: 'flex', justifyContent: 'space-between', paddingLeft: 8, fontWeight: 700 } },
+                  React.createElement('span', null, 'Rp'),
+                  React.createElement('span', null, fmtNum(it.qty * it.unitPrice))
+                )
+              : React.createElement(
+                  'div',
+                  { style: { width: '150px', display: 'flex' } },
+                  it.notes || '-'
+                )
           )
         )
       ),
-      // Summary
+      // Ringkasan Terbilang & Total (untuk Invoice & Penawaran)
       !isSj
         ? React.createElement(
             'div',
             {
               style: {
                 display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-end',
-                gap: 6,
-                fontSize: 13,
-                marginTop: 8,
+                borderLeft: '1px solid #000000',
+                borderRight: '1px solid #000000',
+                borderBottom: '1px solid #000000',
+                fontSize: 12,
               },
             },
             React.createElement(
               'div',
-              { style: { display: 'flex', width: '320px', justifyContent: 'space-between' } },
-              React.createElement('span', null, 'Subtotal:'),
-              React.createElement('span', { style: { fontWeight: 600 } }, fmtRp(doc.subtotal))
-            ),
-            React.createElement(
-              'div',
-              { style: { display: 'flex', width: '320px', justifyContent: 'space-between' } },
-              React.createElement('span', null, 'DPP Nilai Lain (11/12):'),
-              React.createElement('span', null, fmtRp(doc.dppNilaiLain))
-            ),
-            React.createElement(
-              'div',
-              { style: { display: 'flex', width: '320px', justifyContent: 'space-between' } },
-              React.createElement('span', null, 'PPN 12% (Efektif 11%):'),
-              React.createElement('span', null, fmtRp(doc.ppnAmount))
-            ),
-            React.createElement(
-              'div',
               {
                 style: {
-                  display: 'flex',
-                  width: '320px',
-                  justifyContent: 'space-between',
-                  fontSize: 16,
-                  fontWeight: 800,
-                  color: '#1d4ed8',
-                  borderTop: '2px solid #cbd5e1',
-                  paddingTop: 8,
-                },
-              },
-              React.createElement('span', null, 'TOTAL TAGIHAN:'),
-              React.createElement('span', null, fmtRp(doc.grandTotal))
-            ),
-            React.createElement(
-              'div',
-              {
-                style: {
-                  display: 'flex',
-                  width: '100%',
-                  fontSize: 12,
+                  flex: 1,
+                  padding: '8px 10px',
                   fontStyle: 'italic',
-                  color: '#334155',
-                  marginTop: 8,
+                  borderRight: '1px solid #000000',
+                  display: 'flex',
+                  flexDirection: 'column',
                 },
               },
-              `Terbilang: ${doc.terbilang}`
+              React.createElement('div', { style: { fontWeight: 700, display: 'flex' } }, 'TERBILANG :'),
+              React.createElement('div', { style: { marginTop: 4, display: 'flex' } }, doc.terbilang)
+            ),
+            React.createElement(
+              'div',
+              { style: { width: '258px', display: 'flex', flexDirection: 'column' } },
+              React.createElement(
+                'div',
+                { style: { display: 'flex', justifyContent: 'space-between', padding: '5px 8px', borderBottom: '1px solid #000000' } },
+                React.createElement('span', { style: { fontStyle: 'italic' } }, 'Sub Total'),
+                React.createElement('span', null, `Rp ${fmtNum(doc.subtotal)}`)
+              ),
+              doc.dppNilaiLain > 0
+                ? React.createElement(
+                    'div',
+                    { style: { display: 'flex', justifyContent: 'space-between', padding: '5px 8px', borderBottom: '1px solid #000000', fontSize: 11 } },
+                    React.createElement('span', { style: { fontStyle: 'italic' } }, 'DPP Nilai Lain (11/12)'),
+                    React.createElement('span', null, `Rp ${fmtNum(doc.dppNilaiLain)}`)
+                  )
+                : null,
+              React.createElement(
+                'div',
+                { style: { display: 'flex', justifyContent: 'space-between', padding: '5px 8px', borderBottom: '1px solid #000000' } },
+                React.createElement('span', { style: { fontStyle: 'italic' } }, 'PPN 12% (Efektif 11%)'),
+                React.createElement('span', null, doc.ppnAmount > 0 ? `Rp ${fmtNum(doc.ppnAmount)}` : '-')
+              ),
+              React.createElement(
+                'div',
+                { style: { display: 'flex', justifyContent: 'space-between', padding: '6px 8px', fontWeight: 800, backgroundColor: '#f8fafc' } },
+                React.createElement('span', null, 'Total'),
+                React.createElement('span', null, `Rp ${fmtNum(doc.grandTotal)}`)
+              )
             )
           )
-        : null
+        : null,
+      // Kotak Rekening Bank (khusus Invoice)
+      doc.docType === 'invoice'
+        ? React.createElement(
+            'div',
+            {
+              style: {
+                display: 'flex',
+                flexDirection: 'column',
+                border: '1px solid #000000',
+                borderTop: 'none',
+                padding: '8px 10px',
+                fontSize: 11.5,
+              },
+            },
+            React.createElement('div', { style: { display: 'flex' } }, 'Pembayaran ditransfer ke Rekening :'),
+            React.createElement(
+              'div',
+              { style: { display: 'flex', marginTop: 2 } },
+              React.createElement('span', { style: { fontWeight: 700, textDecoration: 'underline', marginRight: 14 } }, bankName),
+              React.createElement('span', null, `Atas Nama : ${bankHolder}   |   No Rekening : ${bankNo}`)
+            )
+          )
+        : null,
+      // Blok Tanda Tangan
+      isSj
+        ? React.createElement(
+            'div',
+            {
+              style: {
+                display: 'flex',
+                justifyContent: 'space-between',
+                marginTop: 22,
+                padding: '0 24px',
+                fontSize: 12,
+              },
+            },
+            React.createElement(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', alignItems: 'center' } },
+              React.createElement('div', { style: { display: 'flex' } }, 'Penerima / Toko,'),
+              React.createElement('div', { style: { height: 48, display: 'flex' } }),
+              React.createElement('div', { style: { borderBottom: '1px solid #000', width: 110, display: 'flex' } })
+            ),
+            React.createElement(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', alignItems: 'center' } },
+              React.createElement('div', { style: { display: 'flex' } }, 'Sopir / Pengirim,'),
+              React.createElement('div', { style: { height: 48, display: 'flex' } }),
+              React.createElement('div', { style: { borderBottom: '1px solid #000', width: 110, display: 'flex' } })
+            ),
+            React.createElement(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', alignItems: 'center' } },
+              React.createElement('div', { style: { display: 'flex' } }, 'Hormat Kami,'),
+              sigSrc
+                ? React.createElement('img', { src: sigSrc, style: { height: 48, objectFit: 'contain' } })
+                : React.createElement('div', { style: { height: 48, display: 'flex' } }),
+              React.createElement(
+                'div',
+                { style: { fontWeight: 700, textDecoration: 'underline', display: 'flex' } },
+                directorName
+              )
+            )
+          )
+        : React.createElement(
+            'div',
+            {
+              style: {
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                width: '170px',
+                marginTop: 20,
+                marginLeft: 16,
+                fontSize: 12,
+              },
+            },
+            React.createElement('div', { style: { display: 'flex' } }, 'Hormat Kami,'),
+            sigSrc
+              ? React.createElement('img', {
+                  src: sigSrc,
+                  style: { height: 52, objectFit: 'contain', marginTop: 4 },
+                })
+              : React.createElement('div', { style: { height: 52, display: 'flex' } }),
+            React.createElement(
+              'div',
+              {
+                style: {
+                  fontWeight: 700,
+                  borderBottom: '1px solid #000000',
+                  padding: '0 10px',
+                  marginTop: 4,
+                  display: 'flex',
+                },
+              },
+              `( ${directorName} )`
+            ),
+            React.createElement('div', { style: { fontStyle: 'italic', marginTop: 2, display: 'flex' } }, 'Direktur')
+          )
     ),
     {
       width: 800,
-      height: 920,
+      height: isSj ? 540 : 980,
     }
   );
 }
 
 export async function renderPreviewPngBytes(doc: RenderDocPayload): Promise<Uint8Array> {
-  const response = createDocumentImageResponse(doc);
+  const branding = await resolveCompanyBrandingAssets();
+  const response = createDocumentImageResponse(doc, branding);
   const buffer = await response.arrayBuffer();
   return new Uint8Array(buffer);
 }

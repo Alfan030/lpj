@@ -29,8 +29,10 @@ import {
   FileCheck2,
   AlertCircle,
   RefreshCw,
+  Download,
 } from 'lucide-react';
 import { formatRupiah } from '@/utils/format';
+import { downloadPdfByDocId } from '@/lib/downloadUnifiedPdf';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import { toast } from 'sonner';
@@ -135,9 +137,9 @@ export default function ArsipPage() {
       return;
     }
 
-    const docsToDownload = filteredDocuments.filter((d: any) => d.file_url);
+    const docsToDownload = filteredDocuments;
     if (docsToDownload.length === 0) {
-      toast.error('Tidak ada file PDF tersimpan pada rentang tanggal tersebut.');
+      toast.error('Tidak ada dokumen pada rentang tanggal tersebut.');
       return;
     }
 
@@ -153,7 +155,8 @@ export default function ArsipPage() {
 
       for (const doc of docsToDownload) {
         try {
-          const response = await fetch(doc.file_url);
+          const response = await fetch(`/api/documents/${doc.id}/pdf`);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const blob = await response.blob();
           const filename = `${doc.nomor_internal.replace(/\//g, '_')}_${doc.tipe_dokumen}.pdf`;
           folder?.file(filename, blob);
@@ -514,6 +517,24 @@ export default function ArsipPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center justify-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={async () => {
+                              try {
+                                toast.info(`Menyiapkan PDF ${doc.nomor_internal}...`);
+                                await downloadPdfByDocId(
+                                  doc.id,
+                                  `${doc.tipe_dokumen}-${doc.nomor_internal.replace(/\//g, '_')}.pdf`
+                                );
+                              } catch (err: any) {
+                                toast.error(err?.message || 'Gagal mengunduh PDF.');
+                              }
+                            }}
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" /> PDF
+                          </Button>
                           <Button
                             type="button"
                             size="xs"
