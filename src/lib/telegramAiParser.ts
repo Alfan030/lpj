@@ -1,4 +1,11 @@
 import { DEFAULT_AI_MODEL, FALLBACK_AI_MODEL } from '@/lib/aiModels';
+import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
+
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string;
+}
 
 export type AiIntent =
   | 'create_invoice'
@@ -11,6 +18,7 @@ export type AiIntent =
   | 'create_product'
   | 'check_unpaid'
   | 'delete_doc'
+  | 'create_user'
   | 'clarify';
 
 export interface ParsedIntent {
@@ -37,6 +45,7 @@ const INTENTS: AiIntent[] = [
   'create_product',
   'check_unpaid',
   'delete_doc',
+  'create_user',
   'clarify',
 ];
 
@@ -78,9 +87,12 @@ Intent yang tersedia:
 - create_product: {name, unit?, buyPrice?, sellPrice, stockQty?}
 - check_unpaid: {keyword?}  (cek invoice belum bayar)
 - delete_doc: {docNumber}  (hapus dokumen)
+- create_user: {fullName, telegramUsername?, phoneNumber?, role?:"owner"|"finance"|"staff"}  (daftarkan user baru ke bot; contoh "Tambah user baru Budi, username @budi_lpj, role finance" atau "Daftarkan staff Rina no hp 081234567890")
 - clarify: {replyMessage}  (dipakai bila data WAJIB belum disebut, atau pesan di luar fungsi ERP; tanyakan kekurangannya singkat dalam Bahasa Indonesia)
 
 Aturan:
+- Perhatikan RIWAYAT PERCAKAPAN yang dikirim sebelum pesan terbaru. Jika kamu sebelumnya bertanya data yang kurang (misal nama klien) lalu pengguna menjawab singkat (misal "PT Maju Jaya Abadi"), anggap itu jawaban atas pertanyaan tersebut: gabungkan dengan data di pesan-pesan sebelumnya (klien, item, harga) dan keluarkan intent LENGKAP yang sedang dibahas. Jangan menebak intent lain seperti create_product.
+- Untuk create_user, role dikosongkan bila pengguna tidak menyebutnya.
 - Jangan mengarang data wajib. Jika nama klien, barang, harga, nominal, atau nomor dokumen yang diperlukan tidak disebut, pakai clarify.
 - Kelompok harta: laptop/komputer/meja/kursi kelompok_1 (4 tahun), mesin ringan/kendaraan roda empat kelompok_2 (8 tahun), kelompok_3 (16 tahun), kelompok_4 (20 tahun), bangunan permanen/non permanen sesuai penyebutan.
 - includePpn: true hanya jika pengguna menyebut pakai PPN, false jika menyebut tanpa PPN, selain itu kosongkan.
@@ -258,6 +270,27 @@ export function sanitizeIntent(
         },
       };
     }
+    case 'create_user': {
+      const fullName = toStr(d.fullName);
+      const rawUsername = toStr(d.telegramUsername);
+      const rawPhone = toStr(d.phoneNumber);
+      if (!fullName) return clarify('Siapa nama lengkap user yang ingin didaftarkan?');
+      if (!rawUsername && !rawPhone) {
+        return clarify('Sebutkan @username Telegram atau nomor HP user tersebut agar bisa diaktifkan otomatis.');
+      }
+      const telegramUsername = rawUsername ? normalizeTelegramUsername(rawUsername) : '';
+      if (rawUsername && !telegramUsername) {
+        return clarify('Username Telegram tidak valid (5-32 karakter huruf, angka, atau garis bawah). Bisa dikirim ulang?');
+      }
+      const phoneNumber = rawPhone ? normalizePhone(rawPhone) : '';
+      if (rawPhone && !phoneNumber) {
+        return clarify('Nomor HP tidak valid. Gunakan format seperti 081234567890 atau 6281234567890.');
+      }
+      const role = ['owner', 'finance', 'staff'].includes(toStr(d.role).toLowerCase())
+        ? toStr(d.role).toLowerCase()
+        : undefined;
+      return { intent, data: { fullName, telegramUsername, phoneNumber, role } };
+    }
     case 'check_unpaid':
       return { intent, data: { keyword: toStr(d.keyword) } };
     case 'delete_doc': {
@@ -276,9 +309,22 @@ class GeminiHttpError extends Error {
   }
 }
 
-async function callGemini(model: string, apiKey: string, userText: string, today: string): Promise<string> {
+async function callGemini(
+  model: string,
+  apiKey: string,
+  userText: string,
+  today: string,
+  history: ChatTurn[]
+): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
+  const contents = [
+    ...history.map((h) => ({
+      role: h.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: h.text }],
+    })),
+    { role: 'user', parts: [{ text: userText }] },
+  ];
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -287,7 +333,7 @@ async function callGemini(model: string, apiKey: string, userText: string, today
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\nTanggal hari ini: ${today}.` }] },
-          contents: [{ role: 'user', parts: [{ text: userText }] }],
+          contents,
           generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
         }),
         signal: controller.signal,
@@ -318,11 +364,12 @@ function parseJsonLoose(text: string): any {
  */
 export async function parseUserIntent(
   text: string,
-  options: { model?: string | null; today?: string } = {}
+  options: { model?: string | null; today?: string; history?: ChatTurn[] } = {}
 ): Promise<ParsedIntent> {
   const keys = getGeminiApiKeys();
   if (keys.length === 0) throw new AiNotConfiguredError();
 
+  const history = (options.history || []).slice(-8);
   const today = options.today || new Date().toISOString().split('T')[0];
   const models = Array.from(
     new Set([options.model || DEFAULT_AI_MODEL, FALLBACK_AI_MODEL])
@@ -332,7 +379,7 @@ export async function parseUserIntent(
   for (const model of models) {
     for (let i = 0; i < keys.length; i++) {
       try {
-        const raw = await callGemini(model, keys[i], text, today);
+        const raw = await callGemini(model, keys[i], text, today, history);
         const parsed = parseJsonLoose(raw);
         const clean = sanitizeIntent(parsed?.intent, parsed?.data);
         return { ...clean, modelUsed: model };

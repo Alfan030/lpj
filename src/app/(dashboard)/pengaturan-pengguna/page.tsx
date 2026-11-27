@@ -23,6 +23,9 @@ interface UserData {
   email: string;
   full_name?: string;
   telegram_chat_id?: number | string | null;
+  telegram_username?: string | null;
+  phone_number?: string | null;
+  is_active?: boolean;
   created_at: string;
   role: 'owner' | 'admin' | 'finance' | 'staff';
 }
@@ -74,6 +77,9 @@ export default function PengaturanPenggunaPage() {
           email: p.email,
           full_name: p.full_name,
           telegram_chat_id: p.telegram_chat_id ?? '',
+          telegram_username: p.telegram_username ?? '',
+          phone_number: p.phone_number ?? '',
+          is_active: p.is_active !== false,
           created_at: p.created_at,
           role: p.role || 'staff',
         }));
@@ -116,10 +122,29 @@ export default function PengaturanPenggunaPage() {
     userId: string,
     newRole: 'owner' | 'admin' | 'finance' | 'staff'
   ) => {
+    const targetUser = users.find((u) => u.id === userId);
+    const activeOwners = users.filter(
+      (u) => (u.role === 'owner' || u.role === 'admin') && u.is_active !== false
+    );
+    if (
+      targetUser &&
+      (targetUser.role === 'owner' || targetUser.role === 'admin') &&
+      newRole !== 'owner' &&
+      newRole !== 'admin' &&
+      activeOwners.length <= 1
+    ) {
+      toast.error('Tidak dapat menurunkan peran Owner aktif terakhir (anti-lockout).');
+      return;
+    }
+
     const loadingToast = toast.loading('Memperbarui peran akses...');
     try {
       const dbRole = newRole === 'admin' ? 'owner' : newRole;
-      await supabase.from('user_profiles').update({ role: dbRole }).eq('id', userId);
+      const { error: upErr } = await supabase
+        .from('user_profiles')
+        .update({ role: dbRole })
+        .eq('id', userId);
+      if (upErr) throw upErr;
 
       const {
         data: { session },
@@ -398,15 +423,16 @@ export default function PengaturanPenggunaPage() {
               <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead>Identitas Akun</TableHead>
+                  <TableHead>Username / No. HP Bot</TableHead>
                   <TableHead>Telegram Chat ID (Whitelist Bot)</TableHead>
-                  <TableHead>Tanggal Terdaftar</TableHead>
+                  <TableHead>Status Koneksi</TableHead>
                   <TableHead className="w-[210px]">Hak Akses (RBAC)</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {users.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={4} className="text-center py-12 text-muted-foreground">
+                    <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
                       Belum ada pengguna terdaftar. Gunakan tombol Tambah / Undang Pengguna di atas.
                     </TableCell>
                   </TableRow>
@@ -434,6 +460,18 @@ export default function PengaturanPenggunaPage() {
                               )}
                             </div>
                             <span className="text-xs text-muted-foreground font-mono">{u.email}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col text-xs">
+                            {u.telegram_username ? (
+                              <span className="font-mono text-foreground">@{u.telegram_username}</span>
+                            ) : (
+                              <span className="text-muted-foreground">-</span>
+                            )}
+                            {u.phone_number ? (
+                              <span className="font-mono text-muted-foreground">{u.phone_number}</span>
+                            ) : null}
                           </div>
                         </TableCell>
                         <TableCell>
@@ -465,12 +503,16 @@ export default function PengaturanPenggunaPage() {
                             </Button>
                           </div>
                         </TableCell>
-                        <TableCell className="text-muted-foreground whitespace-nowrap">
-                          {new Date(u.created_at).toLocaleDateString('id-ID', {
-                            day: 'numeric',
-                            month: 'long',
-                            year: 'numeric',
-                          })}
+                        <TableCell className="whitespace-nowrap">
+                          {u.telegram_chat_id ? (
+                            <span className="inline-flex items-center rounded-md bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-600 border border-emerald-500/20">
+                              Terhubung ✅
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-md bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 border border-amber-500/20">
+                              Menunggu /start
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell>
                           <Select

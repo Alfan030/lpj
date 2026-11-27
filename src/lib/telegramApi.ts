@@ -26,7 +26,8 @@ export function verifyWebhookSecret(headerSecret: string | null): boolean {
 export async function sendMessage(
   chatId: number,
   text: string,
-  inlineKeyboard?: InlineButton[][]
+  inlineKeyboard?: InlineButton[][],
+  replyMarkup?: Record<string, unknown>
 ): Promise<void> {
   const base = getApiBase();
   if (!base) return;
@@ -36,7 +37,9 @@ export async function sendMessage(
     text,
     parse_mode: 'HTML',
   };
-  if (inlineKeyboard) {
+  if (replyMarkup) {
+    payload.reply_markup = replyMarkup;
+  } else if (inlineKeyboard) {
     payload.reply_markup = { inline_keyboard: inlineKeyboard };
   }
 
@@ -72,10 +75,11 @@ export async function sendChatAction(chatId: number, action: 'typing' | 'upload_
 }
 
 /** Mengembalikan true bila Telegram menerima foto, supaya pemanggil bisa jatuh ke ringkasan teks. */
-export async function sendPreviewPng(
+export async function sendPreviewImage(
   chatId: number,
   pngBuffer: Uint8Array,
   filename: string,
+  mime: string,
   caption: string,
   inlineKeyboard: InlineButton[][]
 ): Promise<boolean> {
@@ -91,7 +95,7 @@ export async function sendPreviewPng(
     pngBuffer.byteOffset,
     pngBuffer.byteOffset + pngBuffer.byteLength
   ) as ArrayBuffer;
-  form.append('photo', new Blob([arrayBuffer], { type: 'image/png' }), filename);
+  form.append('photo', new Blob([arrayBuffer], { type: mime }), filename);
 
   try {
     const res = await fetch(`${base}/sendPhoto`, { method: 'POST', body: form });

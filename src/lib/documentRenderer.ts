@@ -1,6 +1,7 @@
 import React from 'react';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { ImageResponse } from '@vercel/og';
+import sharp from 'sharp';
 
 export interface RenderDocPayload {
   docType: 'invoice' | 'surat_jalan' | 'penawaran';
@@ -212,7 +213,7 @@ export function createDocumentImageResponse(doc: RenderDocPayload): ImageRespons
         ),
         React.createElement(
           'div',
-          { style: { fontSize: 13, color: '#475569', marginTop: 4, display: 'flex' } },
+          { style: { fontSize: 13, color: '#1e293b', marginTop: 4, display: 'flex' } },
           doc.companyAddress
         )
       ),
@@ -381,6 +382,16 @@ export async function renderPreviewPngBytes(doc: RenderDocPayload): Promise<Uint
   const response = createDocumentImageResponse(doc);
   const buffer = await response.arrayBuffer();
   return new Uint8Array(buffer);
+}
+
+/** JPEG ringan (~40-90 KB): PNG 800px dari ImageResponse dikompres mozjpeg kualitas 72. */
+export async function renderPreviewJpgBytes(doc: RenderDocPayload): Promise<Uint8Array> {
+  const png = await renderPreviewPngBytes(doc);
+  const jpg = await sharp(png)
+    .flatten({ background: '#ffffff' })
+    .jpeg({ quality: 72, mozjpeg: true })
+    .toBuffer();
+  return new Uint8Array(jpg);
 }
 
 export async function fetchPreviewPngBytes(

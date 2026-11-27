@@ -3,18 +3,19 @@ import {
   sendApprovedPdf,
   sendChatAction,
   sendMessage,
-  sendPreviewPng,
+  sendPreviewImage,
   verifyWebhookSecret,
   type InlineButton,
 } from '@/lib/telegramApi';
 import {
   generateApprovedPdfBytes,
-  renderPreviewPngBytes,
+  renderPreviewJpgBytes,
 } from '@/lib/documentRenderer';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { supabaseBotDb, type BotDbAdapter, type BotDbUser } from '@/lib/telegramBotDb';
-import { parseUserIntent, AiNotConfiguredError, type AiIntent } from '@/lib/telegramAiParser';
+import { parseUserIntent, AiNotConfiguredError, type AiIntent, type ChatTurn } from '@/lib/telegramAiParser';
 import { AI_MODELS, DEFAULT_AI_MODEL, aiModelLabel, isValidAiModel } from '@/lib/aiModels';
+import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 
 export const maxDuration = 60;
 
@@ -62,27 +63,83 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 
       if (rawText) await sendChatAction(chatId, 'typing');
 
-      // 1. /start diproses SEBELUM pengecekan whitelist agar pengguna langsung mendapat Chat ID
+      // 1. /start (dan /start act_<token>) diproses SEBELUM pengecekan whitelist
       if (normalizedCommand === '/start') {
-        const existingUser = await db.findUserByChatId(chatId);
+        const startParam = rawText.slice(firstToken.length).trim();
+        const actToken = startParam.startsWith('act_') ? startParam.slice(4).trim() : undefined;
+        let existingUser = await db.findUserByChatId(chatId);
+
+        if (!existingUser) {
+          const activated = await db.activateUserByTokenOrUsername(
+            chatId,
+            actToken,
+            message?.from?.username
+          );
+          if (activated) {
+            existingUser = activated;
+            await db.upsertSession(chatId, existingUser.id, 'idle', 'start', {});
+            await sendMessage(
+              chatId,
+              `✅ <b>Akun Berhasil Diaktifkan!</b>\nSelamat datang <b>${esc(existingUser.fullName)}</b> (Peran: <b>${existingUser.role.toUpperCase()}</b>).`
+            );
+            await showMainMenu(chatId, existingUser.fullName, existingUser.role);
+            return Response.json({ ok: true });
+          }
+        }
+
         if (existingUser) {
           await db.upsertSession(chatId, existingUser.id, 'idle', 'start', {});
           await sendMessage(
             chatId,
             `👋 Halo <b>${esc(existingUser.fullName)}</b>!\nChat ID Anda: <code>${chatId}</code> (Peran: <b>${existingUser.role.toUpperCase()}</b>).\n\nAnda bisa mengetik perintah bebas, contoh: <i>"buatkan invoice untuk PT Maju 10 kertas A4 @55000"</i>.`
           );
-          await showMainMenu(chatId, existingUser.fullName);
+          await showMainMenu(chatId, existingUser.fullName, existingUser.role);
         } else {
           await sendMessage(
             chatId,
-            `👋 Selamat datang di <b>ERP LPJ Bot (@doklpj_bot)</b>!\n\n🆔 Chat ID Telegram Anda:\n<code>${chatId}</code>\n\nAkun ini belum terhubung ke LontarERP:\n• <b>Owner:</b> ketik <code>/claim [PIN_OWNER]</code> untuk aktivasi langsung.\n• <b>Finance / Staff:</b> berikan Chat ID di atas ke Owner untuk didaftarkan di menu <b>Pengaturan Pengguna (/pengaturan-pengguna)</b>.`
+            `👋 Selamat datang di <b>ERP LPJ Bot (@doklpj_bot)</b>!\n\n🆔 Chat ID Telegram Anda:\n<code>${chatId}</code>\n\nAkun ini belum terhubung ke LontarERP:\n• Jika Anda didaftarkan menggunakan <b>Nomor HP</b>, tekan tombol di bawah untuk verifikasi.\n• Jika Anda <b>Owner pertama</b>, ketik <code>/claim [PIN_OWNER]</code>.`,
+            undefined,
+            {
+              keyboard: [[{ text: '📱 Verifikasi Nomor HP Saya', request_contact: true }]],
+              resize_keyboard: true,
+              one_time_keyboard: true,
+            }
           );
         }
         return Response.json({ ok: true });
       }
 
-      // 2. /claim <PIN> juga diproses SEBELUM pengecekan whitelist
+      // Tangani verifikasi kontak (request_contact)
+      if (message?.contact?.phone_number) {
+        const activated = await db.activateUserByPhone(chatId, message.contact.phone_number);
+        if (activated) {
+          await db.upsertSession(chatId, activated.id, 'idle', 'start', {});
+          await sendMessage(
+            chatId,
+            `✅ <b>Nomor HP Terverifikasi!</b>\nSelamat datang <b>${esc(activated.fullName)}</b> (Peran: <b>${activated.role.toUpperCase()}</b>).`,
+            undefined,
+            { remove_keyboard: true }
+          );
+          await showMainMenu(chatId, activated.fullName, activated.role);
+        } else {
+          await sendMessage(
+            chatId,
+            '⛔ Nomor HP Anda belum terdaftar di LontarERP. Hubungi Owner untuk mendaftarkan nomor HP Anda.'
+          );
+        }
+        return Response.json({ ok: true });
+      }
+
+      // 2. /claim <PIN> diproses SEBELUM whitelist, namun dikunci jika sudah ada Owner aktif
       if (normalizedCommand === '/claim') {
+        const alreadyHasOwner = await db.hasActiveOwner();
+        if (alreadyHasOwner) {
+          await sendMessage(
+            chatId,
+            '🔒 Perintah <code>/claim</code> sudah dikunci karena sudah ada Owner aktif. Penambahan Owner baru hanya dapat dilakukan oleh Owner aktif melalui menu <b>Tambah User Baru</b>.'
+          );
+          return Response.json({ ok: true });
+        }
         const suppliedPin = rawText.slice(firstToken.length).trim();
         if (!suppliedPin) {
           await sendMessage(
@@ -101,7 +158,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             chatId,
             `✅ <b>Otorisasi Berhasil!</b>\nChat ID <code>${chatId}</code> kini terdaftar sebagai <b>Owner</b> (${esc(claimed.fullName)}).`
           );
-          await showMainMenu(chatId, claimed.fullName);
+          await showMainMenu(chatId, claimed.fullName, claimed.role);
         } else {
           await sendMessage(chatId, '⛔ PIN Otorisasi Owner tidak valid.');
         }
@@ -124,7 +181,37 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         await answerCallbackQuery(callback.id);
 
         if (data === 'menu:main') {
-          await showMainMenu(chatId, user.fullName);
+          await showMainMenu(chatId, user.fullName, user.role);
+          return Response.json({ ok: true });
+        }
+
+        if (data === 'menu:add_user') {
+          if (user.role !== 'owner') {
+            await sendMessage(chatId, '⛔ Hanya <b>Owner</b> yang dapat menambahkan user baru.');
+            return Response.json({ ok: true });
+          }
+          await db.upsertSession(chatId, user.id, 'add_user', 'await_identity', {});
+          await sendMessage(
+            chatId,
+            '👥 <b>Tambah User Baru</b>\n\nKirim format:\n<code>Nama Lengkap | @username atau No. HP</code>\n\nContoh:\n<code>Budi Santoso | @budi_lpj</code>\n<code>Rina | 081234567890</code>'
+          );
+          return Response.json({ ok: true });
+        }
+
+        if (data.startsWith('user_role:')) {
+          if (user.role !== 'owner') {
+            await sendMessage(chatId, '⛔ Hanya <b>Owner</b> yang dapat memilih peran user.');
+            return Response.json({ ok: true });
+          }
+          const selectedRole = data.slice('user_role:'.length) as 'owner' | 'finance' | 'staff';
+          const session = await db.getSession(chatId);
+          const pending = session?.draft_payload?.data || session?.draft_payload;
+          if (!pending?.fullName) {
+            await sendMessage(chatId, '⚠️ Sesi tambah user kedaluwarsa. Silakan ulangi.');
+            return Response.json({ ok: true });
+          }
+          const updatedUser = { ...pending, role: selectedRole };
+          await askUserConfirmation(db, chatId, user, updatedUser);
           return Response.json({ ok: true });
         }
 
@@ -192,21 +279,30 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           }
           const finalDoc = await db.approveDocument(draftId);
           const docForPdf = finalDoc || approvedDoc!;
-          const pdfBytes = await generateApprovedPdfBytes(docForPdf);
-          await db.attachApprovedPdfUrl(draftId, pdfBytes);
-          await db.upsertSession(chatId, user.id, 'idle', 'start', {});
-
           const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForPdf.docNumber)}</code>\nKlien: ${esc(docForPdf.clientName)}\nTotal: <b>${fmtRp(docForPdf.grandTotal)}</b>`;
-          const pdfSent = await sendApprovedPdf(
-            chatId,
-            pdfBytes,
-            `${docForPdf.docNumber.replace(/\//g, '-')}.pdf`,
-            approvedCaption
-          );
-          if (!pdfSent) {
+
+          try {
+            const pdfBytes = await generateApprovedPdfBytes(docForPdf);
+            await db.attachApprovedPdfUrl(draftId, pdfBytes);
+            await db.upsertSession(chatId, user.id, 'idle', 'start', {});
+            const pdfSent = await sendApprovedPdf(
+              chatId,
+              pdfBytes,
+              `${docForPdf.docNumber.replace(/\//g, '-')}.pdf`,
+              approvedCaption
+            );
+            if (!pdfSent) {
+              await sendMessage(
+                chatId,
+                `${approvedCaption}\n\n⚠️ PDF gagal terkirim ke chat Telegram, namun dokumen sudah tersimpan di Web (menu Arsip).`
+              );
+            }
+          } catch (pdfErr: any) {
+            console.error('Gagal membuat/mengirim PDF:', pdfErr);
+            await db.upsertSession(chatId, user.id, 'idle', 'start', {});
             await sendMessage(
               chatId,
-              `${approvedCaption}\n\n⚠️ PDF gagal terkirim ke chat, tetapi dokumen sudah tersimpan di Web (menu Arsip).`
+              `${approvedCaption}\n\n⚠️ Terjadi error saat membuat/mengirim PDF: ${esc(pdfErr?.message || 'kesalahan tidak diketahui')}`
             );
           }
           return Response.json({ ok: true });
@@ -259,7 +355,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 
       if (normalizedCommand === '/menu') {
         await db.upsertSession(chatId, user.id, 'idle', 'start', {});
-        await showMainMenu(chatId, user.fullName);
+        await showMainMenu(chatId, user.fullName, user.role);
         return Response.json({ ok: true });
       }
 
@@ -282,7 +378,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       }
 
       if (normalizedCommand) {
-        await showMainMenu(chatId, user.fullName);
+        await showMainMenu(chatId, user.fullName, user.role);
         return Response.json({ ok: true });
       }
 
@@ -292,10 +388,39 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       const step = session?.step || 'start';
       const wizardActive =
         (flow.startsWith('create_') && (step === 'await_client' || step === 'await_items')) ||
-        (flow === 'delete_doc' && step === 'await_doc_number');
+        (flow === 'delete_doc' && step === 'await_doc_number') ||
+        (flow === 'add_user' && step === 'await_identity');
 
       if (!wizardActive) {
-        await handleAiMessage(db, chatId, user, rawText);
+        await handleAiMessage(db, chatId, user, rawText, session);
+        return Response.json({ ok: true });
+      }
+
+      if (flow === 'add_user' && step === 'await_identity') {
+        const [namePart, idPart] = rawText.split('|').map((s) => s.trim());
+        if (!namePart || !idPart) {
+          await sendMessage(chatId, '⚠️ Format belum sesuai. Gunakan: <code>Nama Lengkap | @username atau No. HP</code>');
+          return Response.json({ ok: true });
+        }
+        const telegramUsername = idPart.startsWith('@') ? normalizeTelegramUsername(idPart) : '';
+        const phoneNumber = !idPart.startsWith('@') ? normalizePhone(idPart) : '';
+        if (!telegramUsername && !phoneNumber) {
+          await sendMessage(chatId, '⚠️ @username atau nomor HP tidak valid.');
+          return Response.json({ ok: true });
+        }
+        await db.upsertSession(chatId, user.id, 'add_user', 'await_role', {
+          fullName: namePart,
+          telegramUsername,
+          phoneNumber,
+        });
+        await sendMessage(chatId, `Pilih peran untuk <b>${esc(namePart)}</b>:`, [
+          [
+            { text: '👑 Owner', callback_data: 'user_role:owner' },
+            { text: '💼 Finance', callback_data: 'user_role:finance' },
+            { text: '👷 Staff', callback_data: 'user_role:staff' },
+          ],
+          [{ text: '❌ Batal', callback_data: 'cancel' }],
+        ]);
         return Response.json({ ok: true });
       }
 
@@ -419,16 +544,17 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
 
   let photoSent = false;
   try {
-    const previewBytes = await renderPreviewPngBytes(doc);
-    photoSent = await sendPreviewPng(
+    const previewBytes = await renderPreviewJpgBytes(doc);
+    photoSent = await sendPreviewImage(
       chatId,
       previewBytes,
-      `PREVIEW_${draft.docNumber.replace(/\//g, '-')}.png`,
+      `PREVIEW_${draft.docNumber.replace(/\//g, '-')}.jpg`,
+      'image/jpeg',
       caption,
       buttons
     );
   } catch (err) {
-    console.error('Preview PNG gagal dirender:', err);
+    console.error('Preview JPG gagal dirender:', err);
   }
 
   if (photoSent) {
@@ -454,12 +580,29 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
   );
 }
 
-async function handleAiMessage(db: BotDbAdapter, chatId: number, user: BotDbUser, text: string) {
+function getValidHistory(session: { draft_payload?: any } | null): ChatTurn[] {
+  const raw: ChatTurn[] = Array.isArray(session?.draft_payload?.chatHistory)
+    ? session!.draft_payload.chatHistory
+    : [];
+  if (raw.length === 0) return [];
+  const lastTs = Date.parse(raw[raw.length - 1]?.timestamp || '');
+  if (!Number.isFinite(lastTs) || Date.now() - lastTs > 15 * 60 * 1000) return [];
+  return raw.slice(-8);
+}
+
+async function handleAiMessage(
+  db: BotDbAdapter,
+  chatId: number,
+  user: BotDbUser,
+  text: string,
+  session: { draft_payload?: any } | null
+) {
   const model = (await db.getAiModel()) || DEFAULT_AI_MODEL;
+  const history = getValidHistory(session);
 
   let parsed;
   try {
-    parsed = await parseUserIntent(text, { model });
+    parsed = await parseUserIntent(text, { model, history });
   } catch (err) {
     if (err instanceof AiNotConfiguredError) {
       await sendMessage(
@@ -473,13 +616,20 @@ async function handleAiMessage(db: BotDbAdapter, chatId: number, user: BotDbUser
         '⚠️ AI sedang tidak dapat dihubungi (semua API key/model gagal). Coba lagi sebentar, atau gunakan menu di bawah.'
       );
     }
-    await showMainMenu(chatId, user.fullName);
+    await showMainMenu(chatId, user.fullName, user.role);
     return;
   }
 
   const { intent, data } = parsed;
 
   if (intent === 'clarify') {
+    const now = new Date().toISOString();
+    const nextHistory: ChatTurn[] = [
+      ...history,
+      { role: 'user' as const, text, timestamp: now },
+      { role: 'assistant' as const, text: String(data.replyMessage || ''), timestamp: now },
+    ].slice(-8);
+    await db.upsertSession(chatId, user.id, 'idle', 'start', { chatHistory: nextHistory });
     await sendMessage(chatId, `💬 ${esc(data.replyMessage)}`);
     return;
   }
@@ -630,7 +780,56 @@ async function handleAiMessage(db: BotDbAdapter, chatId: number, user: BotDbUser
       await askConfirmation(db, chatId, user, intent, data, lines.join('\n'));
       return;
     }
+
+    case 'create_user': {
+      if (user.role !== 'owner') {
+        await sendMessage(chatId, '⛔ Hanya <b>Owner</b> yang dapat menambahkan user baru.');
+        return;
+      }
+      if (!data.role) {
+        await db.upsertSession(chatId, user.id, 'add_user', 'await_role', data);
+        await sendMessage(chatId, `Pilih peran untuk <b>${esc(data.fullName)}</b>:`, [
+          [
+            { text: '👑 Owner', callback_data: 'user_role:owner' },
+            { text: '💼 Finance', callback_data: 'user_role:finance' },
+            { text: '👷 Staff', callback_data: 'user_role:staff' },
+          ],
+          [{ text: '❌ Batal', callback_data: 'cancel' }],
+        ]);
+        return;
+      }
+      await askUserConfirmation(db, chatId, user, data);
+      return;
+    }
   }
+}
+
+async function askUserConfirmation(
+  db: BotDbAdapter,
+  chatId: number,
+  user: BotDbUser,
+  d: Record<string, any>
+) {
+  const lines = [
+    `👥 <b>Konfirmasi Tambah User Baru</b>`,
+    `Nama: <b>${esc(d.fullName)}</b>`,
+    d.telegramUsername ? `Username: @${esc(d.telegramUsername)}` : '',
+    d.phoneNumber ? `No. HP: <code>${esc(d.phoneNumber)}</code>` : '',
+    `Peran: <b>${String(d.role).toUpperCase()}</b>`,
+    d.role === 'owner'
+      ? '\n⚠️ <b>Peringatan:</b> Peran Owner memiliki akses penuh (kelola user, hapus dokumen, pengaturan perusahaan, dan SPT).'
+      : '',
+  ].filter(Boolean);
+  await db.upsertSession(chatId, user.id, 'ai_pending', 'await_confirm', {
+    intent: 'create_user',
+    data: d,
+  });
+  await sendMessage(chatId, lines.join('\n'), [
+    [
+      { text: '✅ Konfirmasi & Simpan User', callback_data: 'ai_confirm' },
+      { text: '❌ Batal', callback_data: 'cancel' },
+    ],
+  ]);
 }
 
 async function askConfirmation(
@@ -716,6 +915,17 @@ async function executePending(
           stockQty: d.stockQty,
         });
         return `✅ Barang <b>${esc(d.name)}</b> ditambahkan ke master barang.`;
+      case 'create_user': {
+        if (user.role !== 'owner') return '⛔ Hanya Owner yang dapat menambahkan user baru.';
+        const created = await db.createPendingBotUser({
+          fullName: d.fullName,
+          telegramUsername: d.telegramUsername,
+          phoneNumber: d.phoneNumber,
+          role: d.role,
+        });
+        const link = `https://t.me/doklpj_bot?start=act_${created.activationToken}`;
+        return `✅ User <b>${esc(d.fullName)}</b> (${String(d.role).toUpperCase()}) berhasil didaftarkan.\n\n🔗 Kirim link aktivasi 1-klik ini ke user tersebut:\n${link}`;
+      }
       default:
         return '⚠️ Jenis data tidak dikenali.';
     }
@@ -725,19 +935,23 @@ async function executePending(
   }
 }
 
-async function showMainMenu(chatId: number, fullName: string) {
+async function showMainMenu(chatId: number, fullName: string, role?: string) {
+  const rows: InlineButton[][] = [
+    [
+      { text: '➕ Buat Invoice', callback_data: 'create:invoice' },
+      { text: '🚚 Surat Jalan', callback_data: 'create:surat_jalan' },
+    ],
+    [{ text: '📄 Surat Penawaran', callback_data: 'create:penawaran' }],
+    [{ text: '💰 Cek Invoice Belum Bayar', callback_data: 'menu:unpaid' }],
+    [{ text: '🗑️ Hapus Dokumen Transaksi', callback_data: 'menu:delete' }],
+  ];
+  if (role === 'owner') {
+    rows.push([{ text: '👥 Tambah User Baru', callback_data: 'menu:add_user' }]);
+  }
   await sendMessage(
     chatId,
     `👋 Halo <b>${esc(fullName)}</b> - Menu Transaksi <b>LontarERP</b>:\n\nKetik perintah bebas, contoh:\n• <i>invoice PT Maju 10 kertas A4 @55000</i>\n• <i>PT Maju bayar lunas INV/LPJ/XI/0001</i>\n• <i>catat beli ATK 250rb</i>\n\nPerintah: <code>/unpaid [No. Invoice / Nama PT]</code>, <code>/model</code>`,
-    [
-      [
-        { text: '➕ Buat Invoice', callback_data: 'create:invoice' },
-        { text: '🚚 Surat Jalan', callback_data: 'create:surat_jalan' },
-      ],
-      [{ text: '📄 Surat Penawaran', callback_data: 'create:penawaran' }],
-      [{ text: '💰 Cek Invoice Belum Bayar', callback_data: 'menu:unpaid' }],
-      [{ text: '🗑️ Hapus Dokumen Transaksi', callback_data: 'menu:delete' }],
-    ]
+    rows
   );
 }
 

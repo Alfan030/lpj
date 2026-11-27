@@ -19,7 +19,7 @@ export async function updateSession(request: NextRequest) {
   if (
     pathname === '/api/telegram' ||
     pathname.startsWith('/api/telegram/') ||
-    pathname.startsWith('/api/documents/preview-png')
+    pathname.startsWith('/api/documents/preview-')
   ) {
     return NextResponse.next({ request });
   }
@@ -72,7 +72,7 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith('/auth') ||
     pathname === '/api/telegram' ||
     pathname.startsWith('/api/telegram/') ||
-    pathname.startsWith('/api/documents/preview-png');
+    pathname.startsWith('/api/documents/preview-');
 
   if (!isAuthenticated && pathname.startsWith('/api/') && !isPublicRoute) {
     return copyCookiesAndCacheHeaders(

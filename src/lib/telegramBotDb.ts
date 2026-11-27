@@ -3,6 +3,7 @@ import { getAdminClient } from '@/lib/supabase-admin';
 import { DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { terbilangRupiah } from '@/lib/terbilang';
 import type { RenderDocPayload } from '@/lib/documentRenderer';
+import { newActivationToken, normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 
 export interface BotDbUser {
   id: string;
@@ -39,6 +40,15 @@ export interface BotDbAdapter {
   createFixedAsset(p: CreateFixedAssetInput): Promise<{ assetCode: string }>;
   createClient(p: CreateClientInput): Promise<void>;
   createProduct(p: CreateProductInput): Promise<void>;
+  hasActiveOwner(): Promise<boolean>;
+  createPendingBotUser(p: {
+    fullName: string;
+    telegramUsername?: string;
+    phoneNumber?: string;
+    role: 'owner' | 'finance' | 'staff';
+  }): Promise<{ id: string; activationToken: string }>;
+  activateUserByTokenOrUsername(chatId: number, token?: string, username?: string): Promise<BotDbUser | null>;
+  activateUserByPhone(chatId: number, phone: string): Promise<BotDbUser | null>;
 }
 
 export interface PayableInvoice {
@@ -895,5 +905,120 @@ export const supabaseBotDb: BotDbAdapter = {
       error = retry.error;
     }
     if (error) throw new Error(`Gagal menyimpan barang: ${error.message}`);
+  },
+
+  async hasActiveOwner() {
+    const sb = getBotSupabaseClient();
+    try {
+      const { count } = await sb
+        .from('user_profiles')
+        .select('id', { count: 'exact', head: true })
+        .eq('role', 'owner')
+        .eq('is_active', true)
+        .not('telegram_chat_id', 'is', null);
+      return (count || 0) > 0;
+    } catch {
+      return false;
+    }
+  },
+
+  async createPendingBotUser(p) {
+    const sb = getBotSupabaseClient();
+    const id = crypto.randomUUID();
+    const activationToken = newActivationToken();
+    const username = p.telegramUsername ? normalizeTelegramUsername(p.telegramUsername) : null;
+    const phone = p.phoneNumber ? normalizePhone(p.phoneNumber) : null;
+    const emailSlug = username || phone || id.slice(0, 8);
+
+    const { error } = await sb.from('user_profiles').insert([
+      {
+        id,
+        email: `tg_${emailSlug}@lpj.co.id`,
+        full_name: p.fullName.trim(),
+        role: p.role,
+        is_active: true,
+        telegram_chat_id: null,
+        telegram_username: username,
+        phone_number: phone,
+        activation_token: activationToken,
+      },
+    ]);
+    if (error) throw new Error(`Gagal menyimpan user baru: ${error.message}`);
+    return { id, activationToken };
+  },
+
+  async activateUserByTokenOrUsername(chatId: number, token?: string, username?: string) {
+    const sb = getBotSupabaseClient();
+    let target: any = null;
+
+    if (token) {
+      const { data } = await sb
+        .from('user_profiles')
+        .select('id, full_name, role, is_active')
+        .eq('activation_token', token.trim())
+        .eq('is_active', true)
+        .maybeSingle();
+      target = data;
+    }
+
+    if (!target && username) {
+      const cleanUser = normalizeTelegramUsername(username);
+      if (cleanUser) {
+        const { data } = await sb
+          .from('user_profiles')
+          .select('id, full_name, role, is_active')
+          .ilike('telegram_username', cleanUser)
+          .eq('is_active', true)
+          .maybeSingle();
+        target = data;
+      }
+    }
+
+    if (!target) return null;
+
+    const { error } = await sb
+      .from('user_profiles')
+      .update({ telegram_chat_id: chatId, activation_token: null })
+      .eq('id', target.id);
+    if (error) throw new Error(`Gagal mengaktivasi akun: ${error.message}`);
+
+    return {
+      id: String(target.id),
+      fullName: target.full_name || 'Pengguna LontarERP',
+      role: (target.role === 'owner' || target.role === 'finance' ? target.role : 'staff') as
+        | 'owner'
+        | 'finance'
+        | 'staff',
+    };
+  },
+
+  async activateUserByPhone(chatId: number, phone: string) {
+    const sb = getBotSupabaseClient();
+    const cleanPhone = normalizePhone(phone);
+    if (!cleanPhone) return null;
+
+    const { data: target } = await sb
+      .from('user_profiles')
+      .select('id, full_name, role, is_active')
+      .eq('phone_number', cleanPhone)
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (!target) return null;
+
+    const { error } = await sb
+      .from('user_profiles')
+      .update({ telegram_chat_id: chatId, activation_token: null })
+      .eq('id', target.id);
+    if (error) throw new Error(`Gagal mengaktivasi akun via No. HP: ${error.message}`);
+
+    return {
+      id: String(target.id),
+      fullName: target.full_name || 'Pengguna LontarERP',
+      role: (target.role === 'owner' || target.role === 'finance' ? target.role : 'staff') as
+        | 'owner'
+        | 'finance'
+        | 'staff',
+    };
   },
 };
