@@ -49,7 +49,8 @@ export default function LoginPage() {
           toast.error('Gagal verifikasi email: ' + error.message);
         } else {
           toast.success('Verifikasi berhasil. Masuk ke sistem...');
-          router.push('/');
+          router.replace('/');
+          router.refresh();
         }
       } else if (isLogin) {
         let { error } = await supabase.auth.signInWithPassword({
@@ -71,7 +72,8 @@ export default function LoginPage() {
           toast.error('Gagal masuk: ' + error.message);
         } else {
           toast.success('Berhasil masuk ke sistem.');
-          router.push('/');
+          router.replace('/');
+          router.refresh();
         }
       } else {
         if (regRole === 'admin') {
@@ -136,7 +138,8 @@ export default function LoginPage() {
           } else {
             toast.success('Pendaftaran berhasil. Masuk ke sistem...');
             setIsLogin(true);
-            router.push('/');
+            router.replace('/');
+            router.refresh();
           }
         }
       }

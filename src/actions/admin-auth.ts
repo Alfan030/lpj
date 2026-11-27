@@ -1,6 +1,7 @@
 "use server";
 
 import { getAdminClient, getAuthenticatedServerClient } from '@/lib/supabase-admin';
+import { createClient as createServerSupabaseClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
 
 export async function requestAdminCode() {
@@ -45,7 +46,9 @@ export async function assignRole(
         if (error) throw new Error(error.message);
       }
     } else {
-      const client = getAuthenticatedServerClient(accessToken);
+      const client = accessToken
+        ? getAuthenticatedServerClient(accessToken)
+        : await createServerSupabaseClient();
       const { error } = await client.rpc('admin_set_user_role', {
         target_user_id: userId,
         new_role: role,
@@ -65,7 +68,11 @@ export async function assignRole(
 export async function getUsersList(accessToken?: string) {
   try {
     const admin = getAdminClient();
-    const client = admin || getAuthenticatedServerClient(accessToken);
+    const client =
+      admin ||
+      (accessToken
+        ? getAuthenticatedServerClient(accessToken)
+        : await createServerSupabaseClient());
 
     const { data: users, error } = await client.rpc('get_users_with_roles');
 

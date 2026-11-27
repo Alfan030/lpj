@@ -35,7 +35,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
 
     const resolveRole = async (currentUser: any) => {
-      const metaRole = currentUser?.user_metadata?.role as 'admin' | 'finance' | undefined;
+      // Gunakan tabel user_roles (atau app_metadata yang dikontrol server), bukan user_metadata.
+      const appMetaRole = currentUser?.app_metadata?.role as 'admin' | 'finance' | undefined;
       const { data: roleData, error } = await supabase
         .from('user_roles')
         .select('role')
@@ -44,7 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (cancelled) return;
 
-      const fetchedRole = (roleData?.role as 'admin' | 'finance' | undefined) || metaRole;
+      const fetchedRole = (roleData?.role as 'admin' | 'finance' | undefined) || appMetaRole;
       if (fetchedRole === 'admin' || fetchedRole === 'finance') {
         setRole(fetchedRole);
         localStorage.setItem('userRole', fetchedRole);
@@ -59,23 +60,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const checkUser = async () => {
       try {
         const {
-          data: { session },
-        } = await supabase.auth.getSession();
+          data: { user: currentUser },
+        } = await supabase.auth.getUser();
         if (cancelled) return;
-
-        const currentUser = session?.user || null;
 
         if (currentUser) {
           setUser(currentUser);
           await resolveRole(currentUser);
           if (!cancelled && pathname === '/login') {
-            router.push('/');
+            router.replace('/');
+            router.refresh();
           }
         } else {
           setUser(null);
           setRole(null);
+          localStorage.removeItem('userRole');
           if (pathname !== '/login') {
-            router.push('/login');
+            router.replace('/login');
           }
         }
       } catch {
@@ -83,7 +84,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setUser(null);
           setRole(null);
           if (pathname !== '/login') {
-            router.push('/login');
+            router.replace('/login');
           }
         }
       } finally {
@@ -143,7 +144,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = async () => {
     await supabase.auth.signOut();
     localStorage.removeItem('userRole');
-    router.push('/login');
+    router.replace('/login');
+    router.refresh();
   };
 
   if (loading) {
