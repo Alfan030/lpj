@@ -244,28 +244,15 @@ export function Sidebar() {
           <div
             className={cn(
               'rounded-lg bg-muted/60 p-3 flex flex-col gap-2',
-              isSidebarCollapsed && 'md:items-center md:p-2'
+              isSidebarCollapsed && 'md:hidden'
             )}
           >
-            <div className={cn('flex items-center justify-between gap-2', isSidebarCollapsed && 'md:hidden')}>
-              <span className="text-xs font-medium text-muted-foreground">Hak Akses</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Mode Sistem</span>
               <span className="text-xs font-semibold px-2 py-0.5 rounded bg-accent text-accent-foreground">
-                {role === 'admin' ? 'Super Admin' : 'Staff Finance'}
+                Akses Terbuka
               </span>
             </div>
-            <Link
-              href="/update-password"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-label={isSidebarCollapsed ? 'Ganti Password' : undefined}
-              title={isSidebarCollapsed ? 'Ganti Password' : undefined}
-              className={cn(
-                'inline-flex items-center min-h-10 rounded-lg px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-card border border-transparent hover:border-border transition-colors focus-visible:ring-2 focus-visible:ring-ring outline-none',
-                isSidebarCollapsed ? 'md:justify-center md:w-10 md:px-0 gap-2' : 'gap-2 w-full'
-              )}
-            >
-              <KeyRound className="w-4 h-4 text-muted-foreground shrink-0" aria-hidden="true" />
-              <span className={cn(isSidebarCollapsed && 'md:hidden')}>Ganti Password</span>
-            </Link>
           </div>
         </div>
       </aside>

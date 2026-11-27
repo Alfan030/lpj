@@ -515,19 +515,9 @@ export function TopHeader() {
                 {displayUsername}
               </span>
               <span className="text-xs text-muted-foreground truncate max-w-[130px]">
-                {role === 'admin' ? 'Admin' : 'Finance'}
+                Akses Terbuka
               </span>
             </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Keluar dari akun"
-              title="Keluar dari akun"
-              className="text-muted-foreground hover:text-destructive"
-              onClick={signOut}
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-            </Button>
           </div>
         </div>
       </div>

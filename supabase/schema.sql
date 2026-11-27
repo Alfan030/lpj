@@ -1,4 +1,4 @@
--- Skema lengkap ERP PT Lontar Pratama Jaya untuk Supabase PostgreSQL.
+-- Skema lengkap ERP PT Lontar Pratama Jaya untuk Supabase PostgreSQL (Mode Akses Terbuka Sementara).
 -- Jalankan seluruh isi file ini satu kali di Supabase Dashboard -> SQL Editor.
 
 CREATE TABLE IF NOT EXISTS public.clients (
@@ -98,15 +98,6 @@ CREATE TABLE IF NOT EXISTS public.user_roles (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS public.admin_verification_codes (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  code TEXT NOT NULL,
-  email TEXT NOT NULL,
-  is_used BOOLEAN DEFAULT false,
-  created_at TIMESTAMPTZ DEFAULT now(),
-  expires_at TIMESTAMPTZ DEFAULT now() + interval '24 hours'
-);
-
 CREATE INDEX IF NOT EXISTS idx_documents_tipe_dokumen ON public.documents(tipe_dokumen);
 CREATE INDEX IF NOT EXISTS idx_documents_client_id ON public.documents(client_id);
 CREATE INDEX IF NOT EXISTS idx_documents_tanggal ON public.documents(tanggal_dokumen);
@@ -126,113 +117,70 @@ ALTER TABLE public.journals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.admin_verification_codes ENABLE ROW LEVEL SECURITY;
 
-GRANT USAGE ON SCHEMA public TO authenticated;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
 
+-- Kebijakan RLS Akses Terbuka Sementara (anon & authenticated).
 DROP POLICY IF EXISTS "Auth access clients" ON public.clients;
-CREATE POLICY "Auth access clients" ON public.clients
-  FOR ALL TO authenticated
-  USING ((SELECT auth.uid()) IS NOT NULL)
-  WITH CHECK ((SELECT auth.uid()) IS NOT NULL);
+DROP POLICY IF EXISTS "Open access clients" ON public.clients;
+CREATE POLICY "Open access clients" ON public.clients
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Auth access coa" ON public.coa;
-CREATE POLICY "Auth access coa" ON public.coa
-  FOR ALL TO authenticated
-  USING ((SELECT auth.uid()) IS NOT NULL)
-  WITH CHECK ((SELECT auth.uid()) IS NOT NULL);
+DROP POLICY IF EXISTS "Open access coa" ON public.coa;
+CREATE POLICY "Open access coa" ON public.coa
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Auth access documents" ON public.documents;
-CREATE POLICY "Auth access documents" ON public.documents
-  FOR ALL TO authenticated
-  USING ((SELECT auth.uid()) IS NOT NULL)
-  WITH CHECK ((SELECT auth.uid()) IS NOT NULL);
+DROP POLICY IF EXISTS "Open access documents" ON public.documents;
+CREATE POLICY "Open access documents" ON public.documents
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Auth access document_items" ON public.document_items;
-CREATE POLICY "Auth access document_items" ON public.document_items
-  FOR ALL TO authenticated
-  USING ((SELECT auth.uid()) IS NOT NULL)
-  WITH CHECK ((SELECT auth.uid()) IS NOT NULL);
+DROP POLICY IF EXISTS "Open access document_items" ON public.document_items;
+CREATE POLICY "Open access document_items" ON public.document_items
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Auth access journals" ON public.journals;
-CREATE POLICY "Auth access journals" ON public.journals
-  FOR ALL TO authenticated
-  USING ((SELECT auth.uid()) IS NOT NULL)
-  WITH CHECK ((SELECT auth.uid()) IS NOT NULL);
+DROP POLICY IF EXISTS "Open access journals" ON public.journals;
+CREATE POLICY "Open access journals" ON public.journals
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Allow authenticated read products" ON public.products;
-CREATE POLICY "Allow authenticated read products" ON public.products
-  FOR SELECT TO authenticated
-  USING ((SELECT auth.uid()) IS NOT NULL);
-
 DROP POLICY IF EXISTS "Allow authenticated write products" ON public.products;
-CREATE POLICY "Allow authenticated write products" ON public.products
-  FOR ALL TO authenticated
-  USING ((SELECT auth.uid()) IS NOT NULL)
-  WITH CHECK ((SELECT auth.uid()) IS NOT NULL);
+DROP POLICY IF EXISTS "Allow admin write products" ON public.products;
+DROP POLICY IF EXISTS "Open access products" ON public.products;
+CREATE POLICY "Open access products" ON public.products
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Auth access notifications" ON public.notifications;
-CREATE POLICY "Auth access notifications" ON public.notifications
-  FOR ALL TO authenticated
-  USING ((SELECT auth.uid()) IS NOT NULL)
-  WITH CHECK ((SELECT auth.uid()) IS NOT NULL);
+DROP POLICY IF EXISTS "Open access notifications" ON public.notifications;
+CREATE POLICY "Open access notifications" ON public.notifications
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Users can read own role" ON public.user_roles;
-CREATE POLICY "Users can read own role" ON public.user_roles
-  FOR SELECT TO authenticated
-  USING (user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS "Open access user_roles" ON public.user_roles;
+CREATE POLICY "Open access user_roles" ON public.user_roles
+  FOR ALL TO anon, authenticated
+  USING (true)
+  WITH CHECK (true);
 
-DROP POLICY IF EXISTS "allow_authenticated" ON public.admin_verification_codes;
-CREATE POLICY "allow_authenticated" ON public.admin_verification_codes
-  FOR ALL TO authenticated
-  USING ((SELECT auth.jwt() ->> 'email') = email)
-  WITH CHECK ((SELECT auth.jwt() ->> 'email') = email);
-
--- Trigger pendaftaran pengguna baru: isi user_roles dan aktifkan username internal otomatis.
-CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  requested_role TEXT;
-  supplied_pin TEXT;
-  final_role TEXT := 'finance';
-BEGIN
-  requested_role := NEW.raw_user_meta_data ->> 'role';
-  supplied_pin := NEW.raw_user_meta_data ->> 'admin_pin';
-
-  IF requested_role = 'admin' AND supplied_pin = '369369' THEN
-    final_role := 'admin';
-  END IF;
-
-  INSERT INTO public.user_roles (user_id, role)
-  VALUES (NEW.id, final_role)
-  ON CONFLICT (user_id) DO UPDATE SET role = EXCLUDED.role;
-
-  BEGIN
-    IF NEW.email ILIKE '%@lpj.co.id' OR NEW.email ILIKE '%@lpj.internal' THEN
-      UPDATE auth.users
-      SET email_confirmed_at = COALESCE(email_confirmed_at, now())
-      WHERE id = NEW.id;
-    END IF;
-  EXCEPTION WHEN OTHERS THEN
-    NULL;
-  END;
-
-  RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
-CREATE TRIGGER on_auth_user_created
-  AFTER INSERT ON auth.users
-  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
-
--- RPC untuk halaman Kelola Akun Pengguna (hanya dapat diakses oleh admin).
 CREATE OR REPLACE FUNCTION public.get_users_with_roles()
 RETURNS TABLE(id uuid, user_id uuid, email text, created_at timestamptz, role text)
 LANGUAGE plpgsql
@@ -240,30 +188,21 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 BEGIN
-  IF (SELECT auth.jwt() ->> 'role') <> 'service_role' AND NOT EXISTS (
-    SELECT 1 FROM public.user_roles ur
-    WHERE ur.user_id = auth.uid() AND ur.role = 'admin'
-  ) THEN
-    RAISE EXCEPTION 'Akses ditolak: hanya Super Admin yang dapat melihat daftar pengguna.';
-  END IF;
-
   RETURN QUERY
   SELECT
     au.id,
     au.id AS user_id,
     au.email::text,
     au.created_at,
-    COALESCE(ur.role, 'finance')::text AS role
+    COALESCE(ur.role, 'admin')::text AS role
   FROM auth.users au
   LEFT JOIN public.user_roles ur ON ur.user_id = au.id
   ORDER BY au.created_at DESC;
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.get_users_with_roles() FROM public;
-GRANT EXECUTE ON FUNCTION public.get_users_with_roles() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.get_users_with_roles() TO anon, authenticated, service_role;
 
--- RPC untuk mengatur peran pengguna (oleh Super Admin atau saat registrasi awal dengan PIN).
 CREATE OR REPLACE FUNCTION public.admin_set_user_role(
   target_user_id uuid,
   new_role text,
@@ -274,41 +213,18 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
 AS $$
-DECLARE
-  caller_is_admin BOOLEAN;
 BEGIN
   IF new_role NOT IN ('admin', 'finance') THEN
     RAISE EXCEPTION 'Peran tidak valid.';
   END IF;
 
-  caller_is_admin := EXISTS (
-    SELECT 1 FROM public.user_roles ur
-    WHERE ur.user_id = auth.uid() AND ur.role = 'admin'
-  );
-
-  IF (SELECT auth.jwt() ->> 'role') = 'service_role' OR caller_is_admin THEN
-    INSERT INTO public.user_roles (user_id, role)
-    VALUES (target_user_id, new_role)
-    ON CONFLICT (user_id) DO UPDATE SET role = EXCLUDED.role;
-    RETURN;
-  END IF;
-
-  IF auth.uid() = target_user_id THEN
-    IF new_role = 'admin' AND COALESCE(admin_pin, '') <> '369369' THEN
-      RAISE EXCEPTION 'PIN otorisasi Admin tidak valid.';
-    END IF;
-    INSERT INTO public.user_roles (user_id, role)
-    VALUES (target_user_id, new_role)
-    ON CONFLICT (user_id) DO UPDATE SET role = EXCLUDED.role;
-    RETURN;
-  END IF;
-
-  RAISE EXCEPTION 'Tidak memiliki izin untuk mengubah peran pengguna.';
+  INSERT INTO public.user_roles (user_id, role)
+  VALUES (target_user_id, new_role)
+  ON CONFLICT (user_id) DO UPDATE SET role = EXCLUDED.role;
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.admin_set_user_role(uuid, text, text) FROM public;
-GRANT EXECUTE ON FUNCTION public.admin_set_user_role(uuid, text, text) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_set_user_role(uuid, text, text) TO anon, authenticated, service_role;
 
 -- Bucket Storage untuk arsip PDF, kop surat, tanda tangan, dan faktur pajak.
 INSERT INTO storage.buckets (id, name, public)
@@ -323,18 +239,21 @@ CREATE POLICY "Public Select from arsip-pdf"
   USING (bucket_id = 'arsip-pdf');
 
 DROP POLICY IF EXISTS "Authenticated Upload to arsip-pdf" ON storage.objects;
-CREATE POLICY "Authenticated Upload to arsip-pdf"
-  ON storage.objects FOR INSERT TO authenticated
+DROP POLICY IF EXISTS "Public Upload to arsip-pdf" ON storage.objects;
+CREATE POLICY "Public Upload to arsip-pdf"
+  ON storage.objects FOR INSERT TO public
   WITH CHECK (bucket_id = 'arsip-pdf');
 
 DROP POLICY IF EXISTS "Authenticated Update to arsip-pdf" ON storage.objects;
-CREATE POLICY "Authenticated Update to arsip-pdf"
-  ON storage.objects FOR UPDATE TO authenticated
+DROP POLICY IF EXISTS "Public Update to arsip-pdf" ON storage.objects;
+CREATE POLICY "Public Update to arsip-pdf"
+  ON storage.objects FOR UPDATE TO public
   USING (bucket_id = 'arsip-pdf');
 
 DROP POLICY IF EXISTS "Authenticated Delete from arsip-pdf" ON storage.objects;
-CREATE POLICY "Authenticated Delete from arsip-pdf"
-  ON storage.objects FOR DELETE TO authenticated
+DROP POLICY IF EXISTS "Public Delete from arsip-pdf" ON storage.objects;
+CREATE POLICY "Public Delete from arsip-pdf"
+  ON storage.objects FOR DELETE TO public
   USING (bucket_id = 'arsip-pdf');
 
 DROP POLICY IF EXISTS "Public Select from faktur-pajak" ON storage.objects;
@@ -343,16 +262,19 @@ CREATE POLICY "Public Select from faktur-pajak"
   USING (bucket_id = 'faktur-pajak');
 
 DROP POLICY IF EXISTS "Authenticated Upload to faktur-pajak" ON storage.objects;
-CREATE POLICY "Authenticated Upload to faktur-pajak"
-  ON storage.objects FOR INSERT TO authenticated
+DROP POLICY IF EXISTS "Public Upload to faktur-pajak" ON storage.objects;
+CREATE POLICY "Public Upload to faktur-pajak"
+  ON storage.objects FOR INSERT TO public
   WITH CHECK (bucket_id = 'faktur-pajak');
 
 DROP POLICY IF EXISTS "Authenticated Update to faktur-pajak" ON storage.objects;
-CREATE POLICY "Authenticated Update to faktur-pajak"
-  ON storage.objects FOR UPDATE TO authenticated
+DROP POLICY IF EXISTS "Public Update to faktur-pajak" ON storage.objects;
+CREATE POLICY "Public Update to faktur-pajak"
+  ON storage.objects FOR UPDATE TO public
   USING (bucket_id = 'faktur-pajak');
 
 DROP POLICY IF EXISTS "Authenticated Delete from faktur-pajak" ON storage.objects;
-CREATE POLICY "Authenticated Delete from faktur-pajak"
-  ON storage.objects FOR DELETE TO authenticated
+DROP POLICY IF EXISTS "Public Delete from faktur-pajak" ON storage.objects;
+CREATE POLICY "Public Delete from faktur-pajak"
+  ON storage.objects FOR DELETE TO public
   USING (bucket_id = 'faktur-pajak');

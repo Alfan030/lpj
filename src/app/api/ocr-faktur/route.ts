@@ -1,14 +1,7 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
 
 export async function POST(req: Request) {
   try {
-    const supabase = await createClient();
-    const { data: claimsData } = await supabase.auth.getClaims();
-    if (!claimsData?.claims) {
-      return NextResponse.json({ error: 'Sesi tidak valid atau belum masuk.' }, { status: 401 });
-    }
-
     const { publicUrl } = await req.json();
     if (!publicUrl) {
       return NextResponse.json({ error: 'URL berkas wajib disertakan.' }, { status: 400 });
