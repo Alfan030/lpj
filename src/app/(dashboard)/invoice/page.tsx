@@ -7,13 +7,16 @@ import { Input } from '@/components/ui/input';
 import { ClientSelector } from '@/components/forms/ClientSelector';
 import { DynamicInvoiceTable, InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
 import { InvoiceA4Template } from '@/components/templates/InvoiceA4Template';
-import { Download, FileText, Save, Loader2, Printer } from 'lucide-react';
+import { AutoScalePreview } from '@/components/AutoScalePreview';
+import { calculateInvoice } from '@/lib/invoiceCalculator';
+import { Download, FileText, Save, Loader2, Printer, Eye, Edit3 } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function InvoicePage() {
   const kopUrl = useStore((state) => state.kopUrl);
   const ttdUrl = useStore((state) => state.ttdUrl);
   const fetchClients = useStore((state) => state.fetchClients);
+  const fetchCompanySettings = useStore((state) => state.fetchCompanySettings);
   const saveDocument = useStore((state) => state.saveDocument);
   const getNextDocumentNumber = useStore((state) => state.getNextDocumentNumber);
 
@@ -30,14 +33,17 @@ export default function InvoicePage() {
     { id: '1', nama: '', qty: 1, satuan: 'Pcs', harga: 0, diskon: 0 },
   ]);
   const [ppnRate, setPpnRate] = useState<number>(11);
+  const [salesDiscount, setSalesDiscount] = useState<number>(0);
   const [globalDiscount, setGlobalDiscount] = useState<number>(0);
   const [showPreview, setShowPreview] = useState(true);
+  const [activeViewTab, setActiveViewTab] = useState<'editor' | 'preview'>('editor');
 
   useEffect(() => {
     setMounted(true);
     fetchClients();
+    fetchCompanySettings();
     getNextDocumentNumber('Invoice').then(setInvoiceNo);
-  }, [fetchClients, getNextDocumentNumber]);
+  }, [fetchClients, fetchCompanySettings, getNextDocumentNumber]);
 
   useEffect(() => {
     if (selectedClient) {
@@ -47,9 +53,19 @@ export default function InvoicePage() {
 
   if (!mounted) return null;
 
-  const subtotal = items.reduce((acc, item) => acc + (item.qty * item.harga - item.diskon), 0);
-  const ppnAmount = subtotal * (ppnRate / 100);
-  const grandTotal = subtotal + ppnAmount - globalDiscount;
+  const calc = calculateInvoice({
+    items: items.map((i) => ({
+      description: i.nama,
+      qty: i.qty,
+      unitPrice: i.harga,
+      itemDiscount: i.diskon,
+      isLuxuryGoods: i.isLuxuryGoods || ppnRate === 12,
+    })),
+    isPkp: ppnRate > 0,
+    ppnMode: (ppnRate === 12 ? 12 : ppnRate === 0 ? 0 : 11) as 0 | 11 | 12,
+    salesDiscount,
+    downPaymentOrDeduction: globalDiscount,
+  });
 
   const handleSaveToBackend = async () => {
     if (!selectedClient) {
@@ -58,6 +74,10 @@ export default function InvoicePage() {
     }
     if (items.length === 0 || !items.some((i) => i.nama.trim())) {
       toast.error('Tambahkan minimal 1 item barang atau jasa.');
+      return;
+    }
+    if (calc.grandTotal < 0) {
+      toast.error('Total tagihan tidak boleh bernilai negatif.');
       return;
     }
 
@@ -111,12 +131,17 @@ export default function InvoicePage() {
         po_number: poNumber || null,
         po_date: poDate || null,
         client_id: selectedClient.id,
-        dpp_amount: subtotal,
+        dpp_amount: calc.dppKomersial,
         ppn_rate: ppnRate,
-        ppn_amount: ppnAmount,
-        grand_total: grandTotal,
+        ppn_amount: calc.ppnAmount,
+        grand_total: calc.grandTotal,
         file_url: fileUrl,
         kategori_akun: kategoriAkun,
+        metadata: {
+          salesDiscount: calc.salesDiscount,
+          dppNilaiLain: calc.dppNilaiLain,
+          downPaymentOrDeduction: calc.downPaymentOrDeduction,
+        },
         items: items
           .filter((i) => i.nama.trim())
           .map((i) => ({
@@ -220,7 +245,7 @@ export default function InvoicePage() {
             Buat Invoice Baru
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Lengkapi rincian faktur penjualan untuk dicetak pada kertas A4 dan diarsipkan.
+            Faktur penjualan A4 sesuai perhitungan DPP Nilai Lain (PMK 131/2024 &amp; PMK 11/2025).
           </p>
         </div>
 
@@ -229,7 +254,7 @@ export default function InvoicePage() {
             type="button"
             variant="outline"
             onClick={() => setShowPreview(!showPreview)}
-            className="hidden xl:inline-flex"
+            className="hidden 2xl:inline-flex"
           >
             {showPreview ? 'Sembunyikan Pratinjau' : 'Tampilkan Pratinjau'}
           </Button>
@@ -250,8 +275,40 @@ export default function InvoicePage() {
         </div>
       </div>
 
-      <div className={`grid grid-cols-1 ${showPreview ? 'xl:grid-cols-2' : 'xl:grid-cols-1'} gap-6`}>
-        <section className="space-y-6 bg-card text-card-foreground p-5 sm:p-6 rounded-xl border border-border shadow-xs">
+      {/* Mode Tab Editor / Pratinjau otomatis pada viewport < 1440px (2xl) */}
+      <div
+        role="tablist"
+        aria-label="Mode tampilan editor atau pratinjau"
+        className="flex 2xl:hidden bg-card rounded-xl p-1.5 gap-1.5 border border-border shadow-xs w-full sm:w-fit"
+      >
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'editor'}
+          variant={activeViewTab === 'editor' ? 'default' : 'ghost'}
+          size="sm"
+          onClick={() => setActiveViewTab('editor')}
+        >
+          <Edit3 className="w-4 h-4" aria-hidden="true" /> Editor Formulir
+        </Button>
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'preview'}
+          variant={activeViewTab === 'preview' ? 'default' : 'ghost'}
+          size="sm"
+          onClick={() => setActiveViewTab('preview')}
+        >
+          <Eye className="w-4 h-4" aria-hidden="true" /> Pratinjau Dokumen A4
+        </Button>
+      </div>
+
+      <div className={`grid grid-cols-1 ${showPreview ? '2xl:grid-cols-2' : '2xl:grid-cols-1'} gap-6`}>
+        <section
+          className={`space-y-6 bg-card text-card-foreground p-5 sm:p-6 rounded-xl border border-border shadow-xs ${
+            activeViewTab === 'preview' ? 'hidden 2xl:block' : 'block'
+          }`}
+        >
           <div className="flex items-center gap-2.5 border-b border-border pb-3">
             <FileText className="w-5 h-5 text-primary" aria-hidden="true" />
             <h2 className="font-bold text-lg text-foreground">Informasi Faktur</h2>
@@ -326,9 +383,6 @@ export default function InvoicePage() {
                 <option value="4-1002">4-1002 - Pendapatan Penjualan Barang</option>
                 <option value="4-1001">4-1001 - Pendapatan Jasa</option>
               </select>
-              <p className="text-xs text-muted-foreground">
-                Digunakan untuk penjurnalan otomatis saat pembayaran dikonfirmasi, tidak dicetak pada kertas invoice.
-              </p>
             </div>
           </div>
 
@@ -341,6 +395,8 @@ export default function InvoicePage() {
               onChange={setItems}
               ppnRate={ppnRate}
               onPpnRateChange={setPpnRate}
+              salesDiscount={salesDiscount}
+              onSalesDiscountChange={setSalesDiscount}
               globalDiscount={globalDiscount}
               onGlobalDiscountChange={setGlobalDiscount}
             />
@@ -349,11 +405,11 @@ export default function InvoicePage() {
 
         <section
           aria-label="Pratinjau cetakan A4"
-          className={`bg-muted p-4 sm:p-8 rounded-xl overflow-auto flex justify-center border border-border ${
-            !showPreview ? 'hidden' : ''
-          }`}
+          className={`bg-muted p-4 sm:p-6 rounded-xl overflow-hidden border border-border ${
+            !showPreview ? '2xl:hidden' : ''
+          } ${activeViewTab === 'editor' ? 'hidden 2xl:block' : 'block'}`}
         >
-          <div className="transform scale-[0.45] sm:scale-[0.65] md:scale-[0.75] xl:scale-[0.68] 2xl:scale-[0.8] origin-top">
+          <AutoScalePreview documentWidthPx={794} documentHeightPx={1123}>
             <div className="shadow-md ring-1 ring-black/10">
               <InvoiceA4Template
                 client={selectedClient}
@@ -362,13 +418,14 @@ export default function InvoicePage() {
                 invoiceNo={invoiceNo}
                 poNumber={poNumber}
                 poDate={poDate && !isNaN(new Date(poDate).getTime()) ? new Date(poDate) : null}
+                salesDiscount={salesDiscount}
                 globalDiscount={globalDiscount}
                 date={date && !isNaN(new Date(date).getTime()) ? new Date(date) : new Date()}
                 kopUrl={kopUrl}
                 ttdUrl={ttdUrl}
               />
             </div>
-          </div>
+          </AutoScalePreview>
         </section>
       </div>
     </div>

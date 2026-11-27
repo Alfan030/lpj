@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input';
 import { ClientSelector } from '@/components/forms/ClientSelector';
 import { SuratJalanTable, SuratJalanItem } from '@/components/forms/SuratJalanTable';
 import { SuratJalanA4Template } from '@/components/templates/SuratJalanA4Template';
-import { Download, Truck, Save, Loader2, Printer, FileText } from 'lucide-react';
+import { AutoScalePreview } from '@/components/AutoScalePreview';
+import { Download, Truck, Save, Loader2, Printer, FileText, Eye, Edit3 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 
@@ -15,6 +16,8 @@ export default function SuratJalanPage() {
   const kopUrl = useStore((state) => state.kopUrl);
   const ttdUrl = useStore((state) => state.ttdUrl);
   const fetchClients = useStore((state) => state.fetchClients);
+  const fetchProducts = useStore((state) => state.fetchProducts);
+  const fetchCompanySettings = useStore((state) => state.fetchCompanySettings);
   const saveDocument = useStore((state) => state.saveDocument);
   const getNextDocumentNumber = useStore((state) => state.getNextDocumentNumber);
 
@@ -32,12 +35,15 @@ export default function SuratJalanPage() {
     { id: '1', nama: '', qty: 1, satuan: 'Pcs', keterangan: '' },
   ]);
   const [showPreview, setShowPreview] = useState(true);
+  const [activeViewTab, setActiveViewTab] = useState<'editor' | 'preview'>('editor');
   const [invoices, setInvoices] = useState<any[]>([]);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<number | null>(null);
 
   useEffect(() => {
     setMounted(true);
     fetchClients();
+    fetchProducts();
+    fetchCompanySettings();
     getNextDocumentNumber('Surat Jalan').then(setSuratNo);
 
     async function fetchInvoices() {
@@ -60,7 +66,7 @@ export default function SuratJalanPage() {
       }
     }
     fetchInvoices();
-  }, [fetchClients, getNextDocumentNumber]);
+  }, [fetchClients, fetchProducts, fetchCompanySettings, getNextDocumentNumber]);
 
   useEffect(() => {
     if (selectedClient) {
@@ -96,7 +102,6 @@ export default function SuratJalanPage() {
           backgroundColor: '#ffffff',
           pixelRatio: 1.5,
         });
-        // Ukuran continuous form lanskap 240x140mm sesuai kertas cetak fisik gudang.
         const pdf = new jsPDF('l', 'mm', [240, 140]);
         const pdfWidth = pdf.internal.pageSize.getWidth();
         const pdfHeight = pdf.internal.pageSize.getHeight();
@@ -146,7 +151,7 @@ export default function SuratJalanPage() {
             diskon: 0,
           })),
       });
-      toast.success('Surat Jalan dan arsip PDF berhasil disimpan.');
+      toast.success('Surat Jalan disimpan dan stok barang otomatis diperbarui.');
       setSelectedInvoiceId(null);
 
       const { data: invoiceData } = await supabase
@@ -267,7 +272,7 @@ export default function SuratJalanPage() {
             type="button"
             variant="outline"
             onClick={() => setShowPreview(!showPreview)}
-            className="hidden xl:inline-flex"
+            className="hidden 2xl:inline-flex"
           >
             {showPreview ? 'Sembunyikan Pratinjau' : 'Tampilkan Pratinjau'}
           </Button>
@@ -288,8 +293,40 @@ export default function SuratJalanPage() {
         </div>
       </div>
 
-      <div className={`grid grid-cols-1 ${showPreview ? 'xl:grid-cols-2' : 'xl:grid-cols-1'} gap-6`}>
-        <section className="space-y-6 bg-card text-card-foreground p-5 sm:p-6 rounded-xl border border-border shadow-xs">
+      {/* Mode Tab Editor / Pratinjau pada layar < 1440px */}
+      <div
+        role="tablist"
+        aria-label="Mode tampilan editor atau pratinjau"
+        className="flex 2xl:hidden bg-card rounded-xl p-1.5 gap-1.5 border border-border shadow-xs w-full sm:w-fit"
+      >
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'editor'}
+          variant={activeViewTab === 'editor' ? 'default' : 'ghost'}
+          size="sm"
+          onClick={() => setActiveViewTab('editor')}
+        >
+          <Edit3 className="w-4 h-4" aria-hidden="true" /> Editor Formulir
+        </Button>
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'preview'}
+          variant={activeViewTab === 'preview' ? 'default' : 'ghost'}
+          size="sm"
+          onClick={() => setActiveViewTab('preview')}
+        >
+          <Eye className="w-4 h-4" aria-hidden="true" /> Pratinjau Continuous Form
+        </Button>
+      </div>
+
+      <div className={`grid grid-cols-1 ${showPreview ? '2xl:grid-cols-2' : '2xl:grid-cols-1'} gap-6`}>
+        <section
+          className={`space-y-6 bg-card text-card-foreground p-5 sm:p-6 rounded-xl border border-border shadow-xs ${
+            activeViewTab === 'preview' ? 'hidden 2xl:block' : 'block'
+          }`}
+        >
           <div className="flex items-center gap-2.5 border-b border-border pb-3">
             <Truck className="w-5 h-5 text-primary" aria-hidden="true" />
             <h2 className="font-bold text-lg text-foreground">Informasi Pengiriman</h2>
@@ -432,11 +469,11 @@ export default function SuratJalanPage() {
 
         <section
           aria-label="Pratinjau cetakan Surat Jalan"
-          className={`bg-muted p-4 sm:p-8 rounded-xl overflow-auto flex justify-center border border-border ${
-            !showPreview ? 'hidden' : ''
-          }`}
+          className={`bg-muted p-4 sm:p-6 rounded-xl overflow-hidden border border-border ${
+            !showPreview ? '2xl:hidden' : ''
+          } ${activeViewTab === 'editor' ? 'hidden 2xl:block' : 'block'}`}
         >
-          <div className="transform scale-[0.42] sm:scale-[0.6] md:scale-[0.72] xl:scale-[0.62] 2xl:scale-[0.75] origin-top">
+          <AutoScalePreview documentWidthPx={907} documentHeightPx={529}>
             <div className="shadow-md ring-1 ring-black/10">
               <SuratJalanA4Template
                 client={selectedClient}
@@ -451,7 +488,7 @@ export default function SuratJalanPage() {
                 ttdUrl={ttdUrl}
               />
             </div>
-          </div>
+          </AutoScalePreview>
         </section>
       </div>
     </div>

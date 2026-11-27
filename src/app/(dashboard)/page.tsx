@@ -199,7 +199,7 @@ export default function DashboardPage() {
           <section aria-label="Metrik keuangan utama" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="bg-primary text-primary-foreground rounded-xl p-5 shadow-xs flex flex-col justify-between">
               <div className="flex justify-between items-center mb-4">
-                <span className="text-sm font-medium opacity-90">Saldo Kas &amp; Bank (1-1001)</span>
+                <span className="text-sm font-medium opacity-90">Kas &amp; Bank (1-1001)</span>
                 <Wallet className="w-5 h-5 opacity-85 shrink-0" aria-hidden="true" />
               </div>
               <div>
@@ -409,7 +409,7 @@ export default function DashboardPage() {
                 <h2 className="text-base sm:text-lg font-bold text-foreground">Dokumen Terbaru</h2>
                 <Link
                   href="/arsip"
-                  className="inline-flex items-center min-h-10 px-3 rounded-lg border border-border text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                  className="inline-flex items-center whitespace-nowrap min-h-10 px-3 rounded-lg border border-border text-xs font-medium text-foreground hover:bg-muted transition-colors"
                 >
                   Buka Arsip
                 </Link>

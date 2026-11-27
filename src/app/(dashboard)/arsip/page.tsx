@@ -52,6 +52,7 @@ export default function ArsipPage() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const [filterType, setFilterType] = useState('Semua');
+  const [filterPaymentStatus, setFilterPaymentStatus] = useState('Semua');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
@@ -90,6 +91,9 @@ export default function ArsipPage() {
       tanggal.includes(q);
 
     const matchType = filterType === 'Semua' || doc.tipe_dokumen === filterType;
+    const matchPayment =
+      filterPaymentStatus === 'Semua' ||
+      (doc.tipe_dokumen === 'Invoice' && (doc.status_pembayaran || 'Belum Dibayar') === filterPaymentStatus);
 
     let matchDate = true;
     if (startDate && endDate) {
@@ -102,7 +106,7 @@ export default function ArsipPage() {
       matchDate = docDate >= sDate && docDate <= eDate;
     }
 
-    return matchSearch && matchType && matchDate;
+    return matchSearch && matchType && matchPayment && matchDate;
   });
 
   const handleEditClick = (doc: any) => {
@@ -307,6 +311,21 @@ export default function ArsipPage() {
               <option value="Surat Penawaran">Surat Penawaran</option>
             </select>
           </div>
+          <div className="flex flex-col gap-1.5 w-full sm:w-auto">
+            <label htmlFor="filter-payment-arsip" className="text-xs font-semibold text-muted-foreground">
+              Status Bayar
+            </label>
+            <select
+              id="filter-payment-arsip"
+              className="flex min-h-11 sm:min-h-10 w-full sm:w-44 rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40"
+              value={filterPaymentStatus}
+              onChange={(e) => setFilterPaymentStatus(e.target.value)}
+            >
+              <option value="Semua">Semua Status</option>
+              <option value="Belum Dibayar">Belum Dibayar</option>
+              <option value="Sudah Dibayar">Sudah Dibayar</option>
+            </select>
+          </div>
           <div className="flex flex-col gap-1.5 w-full sm:w-44">
             <label htmlFor="arsip-start-date" className="text-xs font-semibold text-muted-foreground">
               Dari Tanggal
@@ -333,8 +352,8 @@ export default function ArsipPage() {
             <Button
               type="button"
               onClick={handleDownloadZip}
-              disabled={isDownloadingZip}
-              className="w-full sm:w-auto font-semibold"
+              disabled={isDownloadingZip || filteredDocuments.length === 0}
+              className="w-full sm:w-auto font-semibold whitespace-nowrap"
             >
               {isDownloadingZip ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useStore, Client } from '@/store/useStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +19,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ClientForm } from '@/components/forms/ClientForm';
-import { Plus, Trash2, Loader2, Edit3, Search, AlertCircle, RefreshCw } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+  Loader2,
+  Edit3,
+  Search,
+  AlertCircle,
+  RefreshCw,
+  FileSpreadsheet,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/providers/AuthProvider';
 
@@ -30,11 +39,14 @@ export default function KlienPage() {
   const clientsError = useStore((state) => state.clientsError);
   const fetchClients = useStore((state) => state.fetchClients);
   const deleteClient = useStore((state) => state.deleteClient);
+  const bulkAddClients = useStore((state) => state.bulkAddClients);
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [deletingId, setDeletingId] = useState<string | number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [importing, setImporting] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     fetchClients();
@@ -44,7 +56,9 @@ export default function KlienPage() {
     (c) =>
       c.nama.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (c.npwp || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (c.alamat || '').toLowerCase().includes(searchQuery.toLowerCase())
+      (c.alamat || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (c.pic_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (c.email || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const handleDelete = async (clientId: string | number, name: string) => {
@@ -54,10 +68,50 @@ export default function KlienPage() {
         await deleteClient(clientId);
         toast.success(`Klien "${name}" telah dihapus.`);
       } catch {
-        toast.error('Gagal menghapus klien. Pastikan seluruh dokumen terkait klien ini sudah dihapus terlebih dahulu.');
+        toast.error(
+          'Gagal menghapus klien. Pastikan seluruh dokumen terkait klien ini sudah dihapus terlebih dahulu.'
+        );
       } finally {
         setDeletingId(null);
       }
+    }
+  };
+
+  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setImporting(true);
+    try {
+      const XLSX = await import('xlsx');
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array' });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rows: any[] = XLSX.utils.sheet_to_json(sheet);
+
+      const parsed = rows
+        .map((r) => ({
+          nama: String(r['Nama Perusahaan'] || r['nama_perusahaan'] || r['Nama'] || '').trim(),
+          npwp: String(r['NPWP'] || r['npwp'] || '').trim(),
+          alamat: String(r['Alamat'] || r['alamat_lengkap'] || r['Alamat Lengkap'] || '-').trim(),
+          pic_name: String(r['PIC'] || r['pic_name'] || '').trim(),
+          phone_wa: String(r['Telepon'] || r['WhatsApp'] || r['phone_wa'] || '').trim(),
+          email: String(r['Email'] || r['email'] || '').trim(),
+        }))
+        .filter((c) => c.nama.length > 0);
+
+      if (parsed.length === 0) {
+        toast.error('Tidak ditemukan baris klien valid pada file Excel.');
+        return;
+      }
+
+      await bulkAddClients(parsed);
+      toast.success(`Berhasil mengimpor ${parsed.length} data klien dari Excel.`);
+    } catch (err: any) {
+      toast.error('Gagal mengimpor file Excel: ' + (err?.message || 'Format tidak sesuai'));
+    } finally {
+      setImporting(false);
+      if (excelInputRef.current) excelInputRef.current.value = '';
     }
   };
 
@@ -69,42 +123,65 @@ export default function KlienPage() {
             Database Klien
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Daftar perusahaan pelanggan beserta NPWP dan alamat pengiriman.
+            Daftar perusahaan pelanggan beserta NPWP, PIC, WhatsApp, email, dan alamat pengiriman.
           </p>
         </div>
 
-        <Dialog
-          open={isDialogOpen}
-          onOpenChange={(open) => {
-            setIsDialogOpen(open);
-            if (!open) setEditingClient(null);
-          }}
-        >
+        <div className="flex flex-wrap gap-2.5">
+          <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            className="hidden"
+            onChange={handleImportExcel}
+          />
           <Button
             type="button"
-            onClick={() => {
-              setEditingClient(null);
-              setIsDialogOpen(true);
+            variant="outline"
+            disabled={importing}
+            onClick={() => excelInputRef.current?.click()}
+          >
+            {importing ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileSpreadsheet className="w-4 h-4 text-primary" aria-hidden="true" />
+            )}
+            Impor Excel
+          </Button>
+
+          <Dialog
+            open={isDialogOpen}
+            onOpenChange={(open) => {
+              setIsDialogOpen(open);
+              if (!open) setEditingClient(null);
             }}
           >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            Tambah Klien
-          </Button>
-          <DialogContent className="sm:max-w-[440px] rounded-xl p-6">
-            <DialogHeader>
-              <DialogTitle className="text-lg font-bold text-foreground">
-                {editingClient ? 'Edit Data Klien' : 'Tambah Klien Baru'}
-              </DialogTitle>
-            </DialogHeader>
-            <ClientForm
-              onSuccess={() => {
-                setIsDialogOpen(false);
+            <Button
+              type="button"
+              onClick={() => {
                 setEditingClient(null);
+                setIsDialogOpen(true);
               }}
-              initialData={editingClient || undefined}
-            />
-          </DialogContent>
-        </Dialog>
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Tambah Klien
+            </Button>
+            <DialogContent className="sm:max-w-[460px] rounded-xl p-6">
+              <DialogHeader>
+                <DialogTitle className="text-lg font-bold text-foreground">
+                  {editingClient ? 'Edit Data Klien' : 'Tambah Klien Baru'}
+                </DialogTitle>
+              </DialogHeader>
+              <ClientForm
+                onSuccess={() => {
+                  setIsDialogOpen(false);
+                  setEditingClient(null);
+                }}
+                initialData={editingClient || undefined}
+              />
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
 
       {clientsError && (
@@ -129,7 +206,7 @@ export default function KlienPage() {
         <div className="p-4 sm:p-5 border-b border-border">
           <div className="relative max-w-md">
             <label htmlFor="search-klien" className="sr-only">
-              Cari nama klien, NPWP, atau alamat
+              Cari nama klien, NPWP, PIC, atau alamat
             </label>
             <Search
               className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
@@ -138,7 +215,7 @@ export default function KlienPage() {
             <Input
               id="search-klien"
               type="search"
-              placeholder="Cari nama perusahaan, NPWP, atau alamat..."
+              placeholder="Cari nama perusahaan, NPWP, PIC, atau alamat..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-9"
@@ -158,6 +235,7 @@ export default function KlienPage() {
                 <TableRow>
                   <TableHead>Nama Perusahaan</TableHead>
                   <TableHead>NPWP</TableHead>
+                  <TableHead>PIC &amp; Kontak</TableHead>
                   <TableHead>Alamat Lengkap</TableHead>
                   {role === 'admin' && <TableHead className="w-[110px] text-right">Aksi</TableHead>}
                 </TableRow>
@@ -165,7 +243,7 @@ export default function KlienPage() {
               <TableBody>
                 {filteredClients.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={role === 'admin' ? 4 : 3} className="py-12 text-center">
+                    <TableCell colSpan={role === 'admin' ? 5 : 4} className="py-12 text-center">
                       <p className="text-sm font-medium text-foreground">
                         {searchQuery ? 'Klien yang dicari tidak ditemukan' : 'Belum ada perusahaan klien terdaftar'}
                       </p>
@@ -174,20 +252,6 @@ export default function KlienPage() {
                           ? 'Gunakan kata kunci nama atau NPWP yang berbeda.'
                           : 'Tambahkan data klien terlebih dahulu sebelum menerbitkan Invoice atau Surat Jalan.'}
                       </p>
-                      {!searchQuery && (
-                        <div className="mt-3">
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => {
-                              setEditingClient(null);
-                              setIsDialogOpen(true);
-                            }}
-                          >
-                            <Plus className="w-4 h-4" aria-hidden="true" /> Tambah Klien Pertama
-                          </Button>
-                        </div>
-                      )}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -196,6 +260,17 @@ export default function KlienPage() {
                       <TableCell className="font-semibold text-foreground">{client.nama}</TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
                         {client.npwp || '-'}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {client.pic_name || client.phone_wa || client.email ? (
+                          <div className="space-y-0.5">
+                            {client.pic_name && <div className="font-medium text-foreground">{client.pic_name}</div>}
+                            {client.phone_wa && <div>WA: {client.phone_wa}</div>}
+                            {client.email && <div>{client.email}</div>}
+                          </div>
+                        ) : (
+                          '-'
+                        )}
                       </TableCell>
                       <TableCell className="text-muted-foreground whitespace-normal max-w-md">
                         {client.alamat}

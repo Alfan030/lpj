@@ -1,7 +1,8 @@
 'use client';
 
-import { Client } from '@/store/useStore';
+import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
+import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 
@@ -12,6 +13,7 @@ interface SuratPenawaranA4TemplateProps {
   date: Date;
   kopUrl: string | null;
   pengirim: string;
+  ppnRate?: number;
   lampiran?: string;
   hal?: string;
   syaratPenyerahan?: string;
@@ -27,6 +29,7 @@ export function SuratPenawaranA4Template({
   suratNo,
   date,
   pengirim,
+  ppnRate = 11,
   lampiran,
   hal,
   syaratPenyerahan,
@@ -35,8 +38,20 @@ export function SuratPenawaranA4Template({
   pembayaran,
   ttdUrl,
 }: SuratPenawaranA4TemplateProps) {
+  const companySettings = useStore((state) => state.companySettings) || DEFAULT_COMPANY_SETTINGS;
   const formattedDate = format(date, 'dd MMMM yyyy', { locale: id });
-  const subTotal = items.reduce((acc, curr) => acc + curr.qty * curr.harga - curr.diskon, 0);
+
+  const calc = calculateInvoice({
+    items: items.map((i) => ({
+      description: i.nama,
+      qty: i.qty,
+      unitPrice: i.harga,
+      itemDiscount: i.diskon,
+      isLuxuryGoods: ppnRate === 12,
+    })),
+    isPkp: ppnRate > 0,
+    ppnMode: (ppnRate === 12 ? 12 : ppnRate === 0 ? 0 : 11) as 0 | 11 | 12,
+  });
 
   return (
     <div
@@ -54,20 +69,18 @@ export function SuratPenawaranA4Template({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/logo-lontar.png"
-          alt="Logo PT Lontar Pratama Jaya"
+          alt={`Logo ${companySettings.company_name}`}
           width={84}
           height={79}
           className="w-[84px] h-[79px] object-contain shrink-0"
         />
         <div className="flex flex-col pt-1">
-          <h2 className="text-2xl font-extrabold tracking-wide mb-1" style={{ color: '#002B5B' }}>
-            PT. LONTAR PRATAMA JAYA
+          <h2 className="text-2xl font-extrabold tracking-wide mb-1 uppercase" style={{ color: '#002B5B' }}>
+            {companySettings.company_name}
           </h2>
-          <p className="text-sm font-semibold text-slate-800">
-            Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya
-          </p>
-          <p className="text-sm font-semibold text-slate-800">Telp. 085101423118 - 081333236454</p>
-          <p className="text-sm font-semibold text-slate-800">E-mail : lontarpratamajaya@gmail.com</p>
+          <p className="text-sm font-semibold text-slate-800">{companySettings.address}</p>
+          <p className="text-sm font-semibold text-slate-800">Telp. {companySettings.phone}</p>
+          <p className="text-sm font-semibold text-slate-800">E-mail : {companySettings.email}</p>
         </div>
       </div>
 
@@ -135,12 +148,12 @@ export function SuratPenawaranA4Template({
               <td className="border border-black p-1 px-2">
                 <div className="flex justify-between">
                   <span>Rp</span>
-                  <span>{(item.qty * item.harga - item.diskon).toLocaleString('id-ID')}</span>
+                  <span>{Math.max(0, item.qty * item.harga - item.diskon).toLocaleString('id-ID')}</span>
                 </div>
               </td>
             </tr>
           ))}
-          <tr className="h-32 align-top">
+          <tr className="h-24 align-top">
             <td className="border-x border-black border-b-2 border-black"></td>
             <td className="border-b-2 border-black border-r-0"></td>
             <td className="border-r border-black border-b-2 border-black"></td>
@@ -148,15 +161,38 @@ export function SuratPenawaranA4Template({
             <td className="border-x border-black border-b-2 border-black"></td>
             <td className="border-x border-black border-b-2 border-black"></td>
           </tr>
-          <tr className="font-bold bg-gray-50 italic">
-            <td className="border border-black p-1 px-2 text-center" colSpan={4}>
-              Sub Total
+          <tr className="font-semibold bg-gray-50 italic">
+            <td className="border border-black p-1 px-2 text-right" colSpan={5}>
+              Sub Total (DPP)
             </td>
-            <td className="border border-black p-1 px-2 text-right"></td>
             <td className="border border-black p-1 px-2">
               <div className="flex justify-between font-bold">
                 <span>Rp</span>
-                <span>{subTotal.toLocaleString('id-ID')}</span>
+                <span>{calc.dppKomersial.toLocaleString('id-ID')}</span>
+              </div>
+            </td>
+          </tr>
+          {ppnRate > 0 && (
+            <tr className="font-semibold bg-gray-50 italic">
+              <td className="border border-black p-1 px-2 text-right" colSpan={5}>
+                {ppnRate === 11 ? 'PPN 12% × DPP Nilai Lain (Efektif 11%)' : `PPN ${ppnRate}%`}
+              </td>
+              <td className="border border-black p-1 px-2">
+                <div className="flex justify-between font-bold">
+                  <span>Rp</span>
+                  <span>{calc.ppnAmount.toLocaleString('id-ID')}</span>
+                </div>
+              </td>
+            </tr>
+          )}
+          <tr className="font-bold bg-gray-100">
+            <td className="border border-black p-1 px-2 text-right" colSpan={5}>
+              Grand Total Penawaran
+            </td>
+            <td className="border border-black p-1 px-2">
+              <div className="flex justify-between font-bold">
+                <span>Rp</span>
+                <span>{calc.grandTotal.toLocaleString('id-ID')}</span>
               </div>
             </td>
           </tr>
@@ -165,8 +201,15 @@ export function SuratPenawaranA4Template({
 
       <div className="border-2 border-black border-t-0 p-2 text-sm font-semibold mb-0 flex flex-col gap-0.5">
         <div className="flex">
-          <div className="w-56">Harga belum termasuk</div>
-          <div>: PPN 11%</div>
+          <div className="w-56">Keterangan Pajak (PPN)</div>
+          <div>
+            :{' '}
+            {ppnRate === 0
+              ? 'Harga Non-PPN (0%)'
+              : ppnRate === 11
+              ? 'Termasuk PPN 12% × DPP Nilai Lain 11/12 (Efektif 11%)'
+              : 'Termasuk PPN 12%'}
+          </div>
         </div>
         <div className="flex">
           <div className="w-56">Syarat penyerahan barang</div>
@@ -202,8 +245,8 @@ export function SuratPenawaranA4Template({
               />
             )}
           </div>
-          <p className="font-bold">( {pengirim || 'M. SOLEH'} )</p>
-          <p className="font-bold">Pimpinan</p>
+          <p className="font-bold">( {companySettings.director_name || pengirim || 'M. SOLEH'} )</p>
+          <p className="font-bold">Direktur</p>
         </div>
       </div>
     </div>

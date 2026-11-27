@@ -8,7 +8,7 @@ import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface ClientFormProps {
-  onSuccess?: () => void;
+  onSuccess?: (createdClient?: Client) => void;
   initialData?: Client;
 }
 
@@ -20,6 +20,9 @@ export function ClientForm({ onSuccess, initialData }: ClientFormProps) {
     nama: initialData?.nama || '',
     npwp: initialData?.npwp || '',
     alamat: initialData?.alamat || '',
+    pic_name: initialData?.pic_name || '',
+    phone_wa: initialData?.phone_wa || '',
+    email: initialData?.email || '',
   });
 
   useEffect(() => {
@@ -28,6 +31,9 @@ export function ClientForm({ onSuccess, initialData }: ClientFormProps) {
         nama: initialData.nama || '',
         npwp: initialData.npwp || '',
         alamat: initialData.alamat || '',
+        pic_name: initialData.pic_name || '',
+        phone_wa: initialData.phone_wa || '',
+        email: initialData.email || '',
       });
     }
   }, [initialData]);
@@ -41,15 +47,16 @@ export function ClientForm({ onSuccess, initialData }: ClientFormProps) {
 
     setSaving(true);
     try {
+      let created: Client | undefined;
       if (initialData) {
         await updateClient(initialData.id, formData);
         toast.success('Data klien berhasil diperbarui.');
       } else {
-        await addClient(formData);
+        created = await addClient(formData);
         toast.success('Klien baru berhasil ditambahkan.');
       }
-      setFormData({ nama: '', npwp: '', alamat: '' });
-      if (onSuccess) onSuccess();
+      setFormData({ nama: '', npwp: '', alamat: '', pic_name: '', phone_wa: '', email: '' });
+      if (onSuccess) onSuccess(created);
     } catch {
       toast.error('Gagal menyimpan klien ke server.');
     } finally {
@@ -72,18 +79,59 @@ export function ClientForm({ onSuccess, initialData }: ClientFormProps) {
           required
         />
       </div>
-      <div className="space-y-1.5">
-        <label htmlFor="client-npwp" className="block text-sm font-medium text-foreground">
-          NPWP (Opsional)
-        </label>
-        <Input
-          id="client-npwp"
-          placeholder="00.000.000.0-000.000"
-          value={formData.npwp}
-          onChange={(e) => setFormData({ ...formData, npwp: e.target.value })}
-          disabled={saving}
-          className="font-mono"
-        />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <label htmlFor="client-npwp" className="block text-sm font-medium text-foreground">
+            NPWP 16 Digit
+          </label>
+          <Input
+            id="client-npwp"
+            placeholder="0000000000000000"
+            value={formData.npwp}
+            onChange={(e) => setFormData({ ...formData, npwp: e.target.value })}
+            disabled={saving}
+            className="font-mono"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="client-pic" className="block text-sm font-medium text-foreground">
+            Nama PIC / Kontak
+          </label>
+          <Input
+            id="client-pic"
+            placeholder="Nama penanggung jawab"
+            value={formData.pic_name}
+            onChange={(e) => setFormData({ ...formData, pic_name: e.target.value })}
+            disabled={saving}
+          />
+        </div>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <label htmlFor="client-wa" className="block text-sm font-medium text-foreground">
+            No. Telepon / WhatsApp
+          </label>
+          <Input
+            id="client-wa"
+            placeholder="0812xxxxxxxx"
+            value={formData.phone_wa}
+            onChange={(e) => setFormData({ ...formData, phone_wa: e.target.value })}
+            disabled={saving}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="client-email" className="block text-sm font-medium text-foreground">
+            Email Klien
+          </label>
+          <Input
+            id="client-email"
+            type="email"
+            placeholder="purchasing@klien.co.id"
+            value={formData.email}
+            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+            disabled={saving}
+          />
+        </div>
       </div>
       <div className="space-y-1.5">
         <label htmlFor="client-alamat" className="block text-sm font-medium text-foreground">

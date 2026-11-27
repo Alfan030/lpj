@@ -1,6 +1,6 @@
 'use client';
 
-import { Client } from '@/store/useStore';
+import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { SuratJalanItem } from '@/components/forms/SuratJalanTable';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
@@ -29,6 +29,7 @@ export function SuratJalanA4Template({
   poDate,
   ttdUrl,
 }: SuratJalanA4TemplateProps) {
+  const companySettings = useStore((state) => state.companySettings) || DEFAULT_COMPANY_SETTINGS;
   const formattedDate = format(date, 'dd MMMM yyyy', { locale: id });
 
   return (
@@ -49,18 +50,18 @@ export function SuratJalanA4Template({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo-lontar.png"
-              alt="Logo PT Lontar Pratama Jaya"
+              alt={`Logo ${companySettings.company_name}`}
               width={72}
               height={68}
               className="w-[72px] h-[68px] object-contain shrink-0"
             />
             <div className="flex flex-col pt-1">
-              <h2 className="text-xl md:text-2xl font-extrabold tracking-wide mb-1" style={{ color: '#002B5B' }}>
-                PT. LONTAR PRATAMA JAYA
+              <h2 className="text-xl md:text-2xl font-extrabold tracking-wide mb-1 uppercase" style={{ color: '#002B5B' }}>
+                {companySettings.company_name}
               </h2>
-              <p className="text-xs text-slate-800">Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya</p>
-              <p className="text-xs text-slate-800">Telp. 085101423118 - 081333236454</p>
-              <p className="text-xs text-slate-800">E-mail: lontarpratamajaya@gmail.com</p>
+              <p className="text-xs text-slate-800">{companySettings.address}</p>
+              <p className="text-xs text-slate-800">Telp. {companySettings.phone}</p>
+              <p className="text-xs text-slate-800">E-mail: {companySettings.email}</p>
             </div>
           </div>
 
@@ -179,7 +180,9 @@ export function SuratJalanA4Template({
               <div className="h-16"></div>
             )}
           </div>
-          <p className="font-bold underline mt-2">{pengirim || 'M. SOLEH'}</p>
+          <p className="font-bold underline mt-2">
+            {companySettings.director_name || pengirim || 'M. SOLEH'}
+          </p>
         </div>
       </div>
     </div>

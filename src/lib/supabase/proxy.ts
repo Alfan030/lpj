@@ -22,6 +22,8 @@ export async function updateSession(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
+  let hasSupabaseClaims = false;
+
   if (supabaseUrl && supabaseKey) {
     const supabase = createServerClient(supabaseUrl, supabaseKey, {
       cookies: {
@@ -45,14 +47,43 @@ export async function updateSession(request: NextRequest) {
       },
     });
 
-    await supabase.auth.getClaims();
+    const { data } = await supabase.auth.getClaims();
+    hasSupabaseClaims = Boolean(data?.claims);
   }
 
-  // Mode akses terbuka sementara: arahkan halaman login langsung ke dashboard utama.
+  const hasVerifiedPinSession = Boolean(
+    request.cookies.get('lpj_auth_session')?.value
+  );
+  const isAuthenticated = hasSupabaseClaims || hasVerifiedPinSession;
+
   const { pathname } = request.nextUrl;
-  if (pathname.startsWith('/login') || pathname.startsWith('/update-password')) {
+  const isPublicRoute =
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/auth');
+
+  if (!isAuthenticated && pathname.startsWith('/api/')) {
+    return copyCookiesAndCacheHeaders(
+      supabaseResponse,
+      NextResponse.json({ error: 'Tidak terautentikasi.' }, { status: 401 })
+    );
+  }
+
+  if (!isAuthenticated && !isPublicRoute) {
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = '/login';
+    if (pathname !== '/') {
+      loginUrl.searchParams.set('next', pathname);
+    }
+    return copyCookiesAndCacheHeaders(
+      supabaseResponse,
+      NextResponse.redirect(loginUrl)
+    );
+  }
+
+  if (isAuthenticated && pathname.startsWith('/login')) {
+    const nextParam = request.nextUrl.searchParams.get('next');
     const homeUrl = request.nextUrl.clone();
-    homeUrl.pathname = '/';
+    homeUrl.pathname = nextParam && nextParam.startsWith('/') ? nextParam : '/';
     homeUrl.searchParams.delete('next');
     return copyCookiesAndCacheHeaders(
       supabaseResponse,

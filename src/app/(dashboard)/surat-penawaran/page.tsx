@@ -7,13 +7,16 @@ import { Input } from '@/components/ui/input';
 import { ClientSelector } from '@/components/forms/ClientSelector';
 import { DynamicInvoiceTable, InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
 import { SuratPenawaranA4Template } from '@/components/templates/SuratPenawaranA4Template';
-import { Download, Save, Loader2, Printer, FileCheck2 } from 'lucide-react';
+import { AutoScalePreview } from '@/components/AutoScalePreview';
+import { calculateInvoice } from '@/lib/invoiceCalculator';
+import { Download, Save, Loader2, Printer, FileCheck2, Eye, Edit3 } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function SuratPenawaranPage() {
   const kopUrl = useStore((state) => state.kopUrl);
   const ttdUrl = useStore((state) => state.ttdUrl);
   const fetchClients = useStore((state) => state.fetchClients);
+  const fetchCompanySettings = useStore((state) => state.fetchCompanySettings);
   const saveDocument = useStore((state) => state.saveDocument);
   const getNextDocumentNumber = useStore((state) => state.getNextDocumentNumber);
 
@@ -27,6 +30,7 @@ export default function SuratPenawaranPage() {
   const [waktuPengiriman, setWaktuPengiriman] = useState('');
   const [offerValidity, setOfferValidity] = useState('');
   const [pembayaran, setPembayaran] = useState('');
+  const [ppnRate, setPpnRate] = useState<number>(11);
 
   const [pengirim] = useState('M. Soleh');
   const [saving, setSaving] = useState(false);
@@ -36,12 +40,14 @@ export default function SuratPenawaranPage() {
     { id: '1', nama: '', qty: 1, satuan: 'Rol', harga: 0, diskon: 0 },
   ]);
   const [showPreview, setShowPreview] = useState(true);
+  const [activeViewTab, setActiveViewTab] = useState<'editor' | 'preview'>('editor');
 
   useEffect(() => {
     setMounted(true);
     fetchClients();
+    fetchCompanySettings();
     getNextDocumentNumber('Surat Penawaran').then(setSuratNo);
-  }, [fetchClients, getNextDocumentNumber]);
+  }, [fetchClients, fetchCompanySettings, getNextDocumentNumber]);
 
   useEffect(() => {
     if (selectedClient) {
@@ -50,6 +56,18 @@ export default function SuratPenawaranPage() {
   }, [selectedClient, getNextDocumentNumber]);
 
   if (!mounted) return null;
+
+  const calc = calculateInvoice({
+    items: items.map((i) => ({
+      description: i.nama,
+      qty: i.qty,
+      unitPrice: i.harga,
+      itemDiscount: i.diskon,
+      isLuxuryGoods: ppnRate === 12,
+    })),
+    isPkp: ppnRate > 0,
+    ppnMode: (ppnRate === 12 ? 12 : ppnRate === 0 ? 0 : 11) as 0 | 11 | 12,
+  });
 
   const handleSaveToBackend = async () => {
     if (!selectedClient) {
@@ -104,17 +122,15 @@ export default function SuratPenawaranPage() {
         }
       }
 
-      const totalHarga = items.reduce((acc, curr) => acc + curr.qty * curr.harga - curr.diskon, 0);
-
       await saveDocument({
         nomor_internal: suratNo,
         tanggal_dokumen: date,
         tipe_dokumen: 'Surat Penawaran',
         client_id: selectedClient.id,
-        dpp_amount: totalHarga,
-        ppn_rate: 0,
-        ppn_amount: 0,
-        grand_total: totalHarga,
+        dpp_amount: calc.dppKomersial,
+        ppn_rate: ppnRate,
+        ppn_amount: calc.ppnAmount,
+        grand_total: calc.grandTotal,
         file_url: fileUrl,
         metadata: {
           lampiran,
@@ -123,6 +139,7 @@ export default function SuratPenawaranPage() {
           waktuPengiriman,
           offerValidity,
           pembayaran,
+          ppnRate,
         },
         items: items
           .filter((i) => i.nama.trim())
@@ -230,7 +247,7 @@ export default function SuratPenawaranPage() {
             Buat Surat Penawaran
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Susun surat penawaran harga (SPH) beserta ketentuan pengiriman dan termin pembayaran.
+            Susun surat penawaran harga (SPH) dengan kalkulasi PPN dinamis beserta ketentuan pengiriman.
           </p>
         </div>
 
@@ -239,7 +256,7 @@ export default function SuratPenawaranPage() {
             type="button"
             variant="outline"
             onClick={() => setShowPreview(!showPreview)}
-            className="hidden xl:inline-flex"
+            className="hidden 2xl:inline-flex"
           >
             {showPreview ? 'Sembunyikan Pratinjau' : 'Tampilkan Pratinjau'}
           </Button>
@@ -260,8 +277,39 @@ export default function SuratPenawaranPage() {
         </div>
       </div>
 
-      <div className={`grid grid-cols-1 ${showPreview ? 'xl:grid-cols-2' : 'xl:grid-cols-1'} gap-6`}>
-        <section className="space-y-6 bg-card text-card-foreground p-5 sm:p-6 rounded-xl border border-border shadow-xs">
+      <div
+        role="tablist"
+        aria-label="Mode tampilan editor atau pratinjau"
+        className="flex 2xl:hidden bg-card rounded-xl p-1.5 gap-1.5 border border-border shadow-xs w-full sm:w-fit"
+      >
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'editor'}
+          variant={activeViewTab === 'editor' ? 'default' : 'ghost'}
+          size="sm"
+          onClick={() => setActiveViewTab('editor')}
+        >
+          <Edit3 className="w-4 h-4" aria-hidden="true" /> Editor Formulir
+        </Button>
+        <Button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'preview'}
+          variant={activeViewTab === 'preview' ? 'default' : 'ghost'}
+          size="sm"
+          onClick={() => setActiveViewTab('preview')}
+        >
+          <Eye className="w-4 h-4" aria-hidden="true" /> Pratinjau Dokumen A4
+        </Button>
+      </div>
+
+      <div className={`grid grid-cols-1 ${showPreview ? '2xl:grid-cols-2' : '2xl:grid-cols-1'} gap-6`}>
+        <section
+          className={`space-y-6 bg-card text-card-foreground p-5 sm:p-6 rounded-xl border border-border shadow-xs ${
+            activeViewTab === 'preview' ? 'hidden 2xl:block' : 'block'
+          }`}
+        >
           <div className="flex items-center gap-2.5 border-b border-border pb-3">
             <FileCheck2 className="w-5 h-5 text-primary" aria-hidden="true" />
             <h2 className="font-bold text-lg text-foreground">Informasi Surat Penawaran</h2>
@@ -375,20 +423,19 @@ export default function SuratPenawaranPage() {
             <DynamicInvoiceTable
               items={items}
               onChange={setItems}
-              ppnRate={0}
-              onPpnRateChange={() => {}}
-              hideTaxAndDiscountSummary
+              ppnRate={ppnRate}
+              onPpnRateChange={setPpnRate}
             />
           </div>
         </section>
 
         <section
           aria-label="Pratinjau cetakan Surat Penawaran"
-          className={`bg-muted p-4 sm:p-8 rounded-xl overflow-auto flex justify-center border border-border ${
-            !showPreview ? 'hidden' : ''
-          }`}
+          className={`bg-muted p-4 sm:p-6 rounded-xl overflow-hidden border border-border ${
+            !showPreview ? '2xl:hidden' : ''
+          } ${activeViewTab === 'editor' ? 'hidden 2xl:block' : 'block'}`}
         >
-          <div className="transform scale-[0.45] sm:scale-[0.6] md:scale-[0.72] xl:scale-[0.65] 2xl:scale-[0.78] origin-top">
+          <AutoScalePreview documentWidthPx={794} documentHeightPx={1123}>
             <div className="shadow-md ring-1 ring-black/10">
               <SuratPenawaranA4Template
                 client={selectedClient}
@@ -397,6 +444,7 @@ export default function SuratPenawaranPage() {
                 date={date && !isNaN(new Date(date).getTime()) ? new Date(date) : new Date()}
                 kopUrl={kopUrl}
                 pengirim={pengirim}
+                ppnRate={ppnRate}
                 lampiran={lampiran}
                 hal={hal}
                 syaratPenyerahan={syaratPenyerahan}
@@ -406,7 +454,7 @@ export default function SuratPenawaranPage() {
                 ttdUrl={ttdUrl}
               />
             </div>
-          </div>
+          </AutoScalePreview>
         </section>
       </div>
     </div>

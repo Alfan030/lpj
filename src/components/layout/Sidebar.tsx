@@ -45,6 +45,7 @@ const navGroups: NavGroup[] = [
       { name: 'Dashboard', href: '/', icon: LayoutDashboard },
       { name: 'Keuangan', href: '/keuangan', icon: BookOpen },
       { name: 'Bukti Pembayaran', href: '/pembayaran', icon: CreditCard },
+      { name: 'SPT Tahunan Badan', href: '/pajak/spt-tahunan', icon: FileCheck2 },
     ],
   },
   {
@@ -248,9 +249,9 @@ export function Sidebar() {
             )}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">Mode Sistem</span>
+              <span className="text-xs font-medium text-muted-foreground">Hak Akses</span>
               <span className="text-xs font-semibold px-2 py-0.5 rounded bg-accent text-accent-foreground">
-                Akses Terbuka
+                {role === 'admin' ? 'Owner / Admin' : 'Staff Finance'}
               </span>
             </div>
           </div>

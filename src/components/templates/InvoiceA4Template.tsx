@@ -1,9 +1,9 @@
 'use client';
 
-import { Client } from '@/store/useStore';
+import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
 import { formatNumber } from '@/utils/format';
-import { terbilangRupiah } from '@/utils/terbilang';
+import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 
@@ -14,6 +14,7 @@ interface InvoiceA4TemplateProps {
   invoiceNo: string;
   poNumber?: string;
   poDate?: Date | string | null;
+  salesDiscount?: number;
   globalDiscount?: number;
   date: Date;
   kopUrl: string | null;
@@ -27,16 +28,31 @@ export function InvoiceA4Template({
   invoiceNo,
   poNumber,
   poDate,
+  salesDiscount = 0,
   globalDiscount = 0,
   date,
   kopUrl,
   ttdUrl,
 }: InvoiceA4TemplateProps) {
-  const subtotal = items.reduce((acc, item) => acc + (item.qty * item.harga - item.diskon), 0);
-  const ppnAmount = subtotal * (ppnRate / 100);
-  const grandTotal = subtotal + ppnAmount - globalDiscount;
+  const companySettings = useStore((state) => state.companySettings) || DEFAULT_COMPANY_SETTINGS;
+
+  const calc = calculateInvoice({
+    items: items.map((i) => ({
+      description: i.nama,
+      qty: i.qty,
+      unitPrice: i.harga,
+      itemDiscount: i.diskon,
+      isLuxuryGoods: i.isLuxuryGoods || ppnRate === 12,
+    })),
+    isPkp: ppnRate > 0,
+    ppnMode: (ppnRate === 12 ? 12 : ppnRate === 0 ? 0 : 11) as 0 | 11 | 12,
+    salesDiscount,
+    downPaymentOrDeduction: globalDiscount,
+  });
 
   const formattedDate = format(date, 'dd MMMM yyyy', { locale: id });
+  const showDppNilaiLain = ppnRate === 11 && calc.dppKomersial > 0;
+  const footerRowCount = 4 + (salesDiscount > 0 ? 1 : 0) + (showDppNilaiLain ? 1 : 0);
 
   return (
     <div
@@ -54,7 +70,7 @@ export function InvoiceA4Template({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={kopUrl || '/kop-default.png'}
-          alt="Kop Surat PT Lontar Pratama Jaya"
+          alt={`Kop Surat ${companySettings.company_name}`}
           width={647}
           height={108}
           className="max-h-24 w-auto mx-auto object-contain"
@@ -133,7 +149,7 @@ export function InvoiceA4Template({
         </thead>
         <tbody>
           {items.map((item, index) => {
-            const itemTotal = item.qty * item.harga - item.diskon;
+            const itemTotal = Math.max(0, item.qty * item.harga - item.diskon);
             return (
               <tr key={item.id}>
                 <td className="border-x border-black p-1 text-center align-top">{index + 1}</td>
@@ -167,35 +183,59 @@ export function InvoiceA4Template({
         </tbody>
         <tfoot className="bg-white">
           <tr>
-            <td colSpan={3} rowSpan={4} className="border border-black p-2 align-top italic text-left">
+            <td colSpan={3} rowSpan={footerRowCount} className="border border-black p-2 align-top italic text-left">
               TERBILANG :<br />
-              <span className="font-normal capitalize">{terbilangRupiah(grandTotal)} Rupiah</span>
+              <span className="font-normal capitalize">{calc.terbilang}</span>
             </td>
             <td className="border border-black px-2 py-1 text-left italic">Sub Total</td>
             <td className="border border-black px-2 py-1 relative">
               <span className="absolute left-2">Rp</span>
-              <span className="float-right">{subtotal ? formatNumber(subtotal) : '-'}</span>
+              <span className="float-right">{calc.subtotal ? formatNumber(calc.subtotal) : '-'}</span>
+            </td>
+          </tr>
+          {salesDiscount > 0 && (
+            <tr>
+              <td className="border border-black px-2 py-1 text-left italic">Diskon Penjualan</td>
+              <td className="border border-black px-2 py-1 relative">
+                <span className="absolute left-2">Rp</span>
+                <span className="float-right">{formatNumber(calc.salesDiscount)}</span>
+              </td>
+            </tr>
+          )}
+          {showDppNilaiLain && (
+            <tr>
+              <td className="border border-black px-2 py-1 text-left italic text-xs">
+                DPP Nilai Lain (11/12)
+              </td>
+              <td className="border border-black px-2 py-1 relative">
+                <span className="absolute left-2">Rp</span>
+                <span className="float-right">{formatNumber(calc.dppNilaiLain)}</span>
+              </td>
+            </tr>
+          )}
+          <tr>
+            <td className="border border-black px-2 py-1 text-left italic">
+              {ppnRate === 11 ? 'PPN 12% (Efektif 11%)' : `PPN ${ppnRate}%`}
+            </td>
+            <td className="border border-black px-2 py-1 relative">
+              <span className="absolute left-2">Rp</span>
+              <span className="float-right">{calc.ppnAmount ? formatNumber(calc.ppnAmount) : '-'}</span>
             </td>
           </tr>
           <tr>
-            <td className="border border-black px-2 py-1 text-left italic">PPN {ppnRate}%</td>
+            <td className="border border-black px-2 py-1 text-left italic">Uang Muka / Potongan</td>
             <td className="border border-black px-2 py-1 relative">
               <span className="absolute left-2">Rp</span>
-              <span className="float-right">{ppnAmount ? formatNumber(ppnAmount) : '-'}</span>
-            </td>
-          </tr>
-          <tr>
-            <td className="border border-black px-2 py-1 text-left italic">Diskon</td>
-            <td className="border border-black px-2 py-1 relative">
-              <span className="absolute left-2">Rp</span>
-              <span className="float-right">{globalDiscount > 0 ? formatNumber(globalDiscount) : '-'}</span>
+              <span className="float-right">
+                {calc.downPaymentOrDeduction > 0 ? formatNumber(calc.downPaymentOrDeduction) : '-'}
+              </span>
             </td>
           </tr>
           <tr>
             <td className="border border-black px-2 py-1 text-left italic font-bold">Total</td>
             <td className="border border-black px-2 py-1 relative font-bold">
               <span className="absolute left-2">Rp</span>
-              <span className="float-right">{grandTotal ? formatNumber(grandTotal) : '-'}</span>
+              <span className="float-right">{calc.grandTotal ? formatNumber(calc.grandTotal) : '-'}</span>
             </td>
           </tr>
 
@@ -207,14 +247,14 @@ export function InvoiceA4Template({
               <div className="flex flex-col text-sm">
                 <span className="mb-1">Pembayaran ditransfer ke Rekening :</span>
                 <div className="flex items-center">
-                  <span className="w-12 font-bold underline italic">BCA</span>
+                  <span className="w-16 font-bold underline italic">{companySettings.bank_name || 'BCA'}</span>
                   <span className="w-24">Atas Nama</span>
-                  <span>: PT LONTAR PRATAMA JAYA</span>
+                  <span>: {companySettings.bank_account_holder || companySettings.company_name.toUpperCase()}</span>
                 </div>
                 <div className="flex items-center">
-                  <span className="w-12"></span>
+                  <span className="w-16"></span>
                   <span className="w-24">No Rekening</span>
-                  <span>: 4540308492</span>
+                  <span>: {companySettings.bank_account_number || '4540308492'}</span>
                 </div>
               </div>
             </td>
@@ -239,7 +279,9 @@ export function InvoiceA4Template({
               <div className="h-16"></div>
             )}
           </div>
-          <p className="font-bold border-b border-black px-4 mt-2">( M. SOLEH )</p>
+          <p className="font-bold border-b border-black px-4 mt-2">
+            ( {companySettings.director_name || 'M. SOLEH'} )
+          </p>
           <p className="italic mt-1">Direktur</p>
         </div>
       </div>

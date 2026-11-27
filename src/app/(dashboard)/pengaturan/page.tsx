@@ -3,20 +3,30 @@
 import { useState, useRef, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Upload, Trash2, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { Upload, Trash2, Image as ImageIcon, Loader2, Save, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 
 export default function PengaturanPage() {
   const [mounted, setMounted] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+
   const kopUrl = useStore((state) => state.kopUrl);
   const setKopUrl = useStore((state) => state.setKopUrl);
   const fetchKopUrl = useStore((state) => state.fetchKopUrl);
   const ttdUrl = useStore((state) => state.ttdUrl);
   const setTtdUrl = useStore((state) => state.setTtdUrl);
   const fetchTtdUrl = useStore((state) => state.fetchTtdUrl);
+
+  const companySettings = useStore((state) => state.companySettings);
+  const fetchCompanySettings = useStore((state) => state.fetchCompanySettings);
+  const updateCompanySettings = useStore((state) => state.updateCompanySettings);
+
+  const [profileForm, setProfileForm] = useState(companySettings);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const ttdInputRef = useRef<HTMLInputElement>(null);
 
@@ -24,7 +34,25 @@ export default function PengaturanPage() {
     setMounted(true);
     fetchKopUrl();
     fetchTtdUrl();
-  }, [fetchKopUrl, fetchTtdUrl]);
+    fetchCompanySettings();
+  }, [fetchKopUrl, fetchTtdUrl, fetchCompanySettings]);
+
+  useEffect(() => {
+    setProfileForm(companySettings);
+  }, [companySettings]);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    try {
+      await updateCompanySettings(profileForm);
+      toast.success('Profil perusahaan, rekening bank, dan pengaturan pajak berhasil disimpan.');
+    } catch {
+      toast.error('Gagal menyimpan profil perusahaan.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -130,12 +158,189 @@ export default function PengaturanPage() {
     <div className="space-y-6 max-w-4xl pb-8">
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-          Pengaturan Kop &amp; Tanda Tangan
+          Pengaturan Perusahaan, Kop &amp; Tanda Tangan
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Kelola gambar kop surat dan tanda tangan direktur untuk cetakan Invoice, Surat Jalan, dan Surat Penawaran.
+          Kelola identitas dinamis perusahaan, NPWP 16 digit, NITKU, rekening bank, penomoran dokumen, serta gambar kop surat dan tanda tangan direktur.
         </p>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg font-bold flex items-center gap-2">
+            <Building2 className="w-5 h-5 text-primary" aria-hidden="true" />
+            Profil &amp; Identitas Perusahaan (Database company_settings)
+          </CardTitle>
+          <CardDescription>
+            Perubahan di bawah ini langsung diterapkan pada cetakan Invoice, Surat Jalan, Surat Penawaran, dan SPT Tahunan Badan Coretax.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSaveProfile} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label htmlFor="comp-name" className="block text-sm font-medium text-foreground">
+                  Nama Perusahaan
+                </label>
+                <Input
+                  id="comp-name"
+                  value={profileForm.company_name}
+                  onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="comp-director" className="block text-sm font-medium text-foreground">
+                  Nama Direktur Penanda Tangan
+                </label>
+                <Input
+                  id="comp-director"
+                  value={profileForm.director_name}
+                  onChange={(e) => setProfileForm({ ...profileForm, director_name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="comp-npwp" className="block text-sm font-medium text-foreground">
+                  NPWP 16 Digit Perusahaan
+                </label>
+                <Input
+                  id="comp-npwp"
+                  value={profileForm.npwp_16}
+                  onChange={(e) => setProfileForm({ ...profileForm, npwp_16: e.target.value })}
+                  placeholder="0000000000000000"
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="comp-nitku" className="block text-sm font-medium text-foreground">
+                  NITKU (22 Digit Coretax)
+                </label>
+                <Input
+                  id="comp-nitku"
+                  value={profileForm.nitku}
+                  onChange={(e) => setProfileForm({ ...profileForm, nitku: e.target.value })}
+                  placeholder="0000000000000000000000"
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <label htmlFor="comp-address" className="block text-sm font-medium text-foreground">
+                  Alamat Perusahaan
+                </label>
+                <Input
+                  id="comp-address"
+                  value={profileForm.address}
+                  onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="comp-phone" className="block text-sm font-medium text-foreground">
+                  Telepon Resmi
+                </label>
+                <Input
+                  id="comp-phone"
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="comp-email" className="block text-sm font-medium text-foreground">
+                  Email Resmi
+                </label>
+                <Input
+                  id="comp-email"
+                  type="email"
+                  value={profileForm.email}
+                  onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-border">
+              <div className="space-y-1.5">
+                <label htmlFor="comp-bank" className="block text-sm font-medium text-foreground">
+                  Nama Bank
+                </label>
+                <Input
+                  id="comp-bank"
+                  value={profileForm.bank_name}
+                  onChange={(e) => setProfileForm({ ...profileForm, bank_name: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="comp-rek" className="block text-sm font-medium text-foreground">
+                  Nomor Rekening
+                </label>
+                <Input
+                  id="comp-rek"
+                  value={profileForm.bank_account_number}
+                  onChange={(e) => setProfileForm({ ...profileForm, bank_account_number: e.target.value })}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="comp-holder" className="block text-sm font-medium text-foreground">
+                  Atas Nama Rekening
+                </label>
+                <Input
+                  id="comp-holder"
+                  value={profileForm.bank_account_holder}
+                  onChange={(e) => setProfileForm({ ...profileForm, bank_account_holder: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-border">
+              <div className="space-y-1.5">
+                <label htmlFor="pref-inv" className="block text-sm font-medium text-foreground">
+                  Prefix Nomor Invoice
+                </label>
+                <Input
+                  id="pref-inv"
+                  value={profileForm.invoice_prefix}
+                  onChange={(e) => setProfileForm({ ...profileForm, invoice_prefix: e.target.value })}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="pref-sj" className="block text-sm font-medium text-foreground">
+                  Prefix Nomor Surat Jalan
+                </label>
+                <Input
+                  id="pref-sj"
+                  value={profileForm.surat_jalan_prefix}
+                  onChange={(e) => setProfileForm({ ...profileForm, surat_jalan_prefix: e.target.value })}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="pref-sph" className="block text-sm font-medium text-foreground">
+                  Prefix Surat Penawaran
+                </label>
+                <Input
+                  id="pref-sph"
+                  value={profileForm.penawaran_prefix}
+                  onChange={(e) => setProfileForm({ ...profileForm, penawaran_prefix: e.target.value })}
+                  className="font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <Button type="submit" disabled={savingProfile} className="font-semibold">
+                {savingProfile ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save className="w-4 h-4" aria-hidden="true" />
+                )}
+                Simpan Pengaturan Perusahaan
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -216,7 +421,9 @@ export default function PengaturanPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg font-bold">Tanda Tangan Direktur (M. SOLEH)</CardTitle>
+          <CardTitle className="text-lg font-bold">
+            Tanda Tangan Direktur ({profileForm.director_name || 'M. SOLEH'})
+          </CardTitle>
           <CardDescription>
             Ditampilkan di atas nama penanda tangan pada cetakan Invoice, Surat Jalan, dan Surat Penawaran. Gunakan latar putih bersih atau PNG transparan.
           </CardDescription>

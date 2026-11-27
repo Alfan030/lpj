@@ -187,6 +187,7 @@ export default function BarangPage() {
                   <TableHead>Kode</TableHead>
                   <TableHead>Nama Barang / Jasa</TableHead>
                   <TableHead>Satuan</TableHead>
+                  <TableHead className="text-right">Stok</TableHead>
                   <TableHead className="text-right">Harga Modal</TableHead>
                   <TableHead className="text-right">Harga Jual</TableHead>
                   {role === 'admin' && <TableHead className="w-[110px] text-right">Aksi</TableHead>}
@@ -195,7 +196,7 @@ export default function BarangPage() {
               <TableBody>
                 {filteredProducts.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={role === 'admin' ? 6 : 5} className="py-12 text-center">
+                    <TableCell colSpan={role === 'admin' ? 7 : 6} className="py-12 text-center">
                       <p className="text-sm font-medium text-foreground">
                         {searchQuery ? 'Barang yang dicari tidak ditemukan' : 'Belum ada data barang atau jasa'}
                       </p>
@@ -230,6 +231,17 @@ export default function BarangPage() {
                         {product.nama_barang}
                       </TableCell>
                       <TableCell className="text-muted-foreground">{product.satuan}</TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${
+                            (product.stock_qty ?? 0) <= (product.min_stock ?? 0) && (product.min_stock ?? 0) > 0
+                              ? 'bg-destructive/15 text-destructive'
+                              : 'bg-muted text-foreground'
+                          }`}
+                        >
+                          {product.stock_qty ?? 0}
+                        </span>
+                      </TableCell>
                       <TableCell className="text-right text-muted-foreground font-mono tabular-nums">
                         {formatRupiah(product.harga_modal || 0)}
                       </TableCell>

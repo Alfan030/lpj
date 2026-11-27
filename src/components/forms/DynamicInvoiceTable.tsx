@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useStore } from '@/store/useStore';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, AlertCircle } from 'lucide-react';
 import { formatRupiah } from '@/utils/format';
+import { calculateInvoice } from '@/lib/invoiceCalculator';
 
 export interface InvoiceItem {
   id: string;
@@ -15,6 +16,7 @@ export interface InvoiceItem {
   satuan: string;
   harga: number;
   diskon: number;
+  isLuxuryGoods?: boolean;
 }
 
 interface DynamicInvoiceTableProps {
@@ -22,6 +24,8 @@ interface DynamicInvoiceTableProps {
   onChange: (items: InvoiceItem[]) => void;
   ppnRate: number;
   onPpnRateChange: (rate: number) => void;
+  salesDiscount?: number;
+  onSalesDiscountChange?: (discount: number) => void;
   globalDiscount?: number;
   onGlobalDiscountChange?: (discount: number) => void;
   hideTaxAndDiscountSummary?: boolean;
@@ -138,7 +142,7 @@ function AutocompleteInput({
             >
               <div className="font-semibold text-foreground text-sm">{p.nama_barang}</div>
               <div className="text-xs text-muted-foreground mt-0.5 font-mono">
-                Kode: {p.kode_barang || '-'} | Modal: {formatRupiah(p.harga_modal)}
+                Kode: {p.kode_barang || '-'} | Jual: {formatRupiah(p.harga_jual)} | Stok: {p.stock_qty ?? 0} {p.satuan}
               </div>
             </button>
           ))}
@@ -153,6 +157,8 @@ export function DynamicInvoiceTable({
   onChange,
   ppnRate,
   onPpnRateChange,
+  salesDiscount = 0,
+  onSalesDiscountChange,
   globalDiscount = 0,
   onGlobalDiscountChange,
   hideTaxAndDiscountSummary = false,
@@ -179,23 +185,33 @@ export function DynamicInvoiceTable({
     onChange(items.map((item) => (item.id === id ? { ...item, [field]: value } : item)));
   };
 
-  const subtotal = items.reduce((acc, item) => acc + (item.qty * item.harga - item.diskon), 0);
-  const ppnAmount = subtotal * (ppnRate / 100);
-  const grandTotal = subtotal + ppnAmount - globalDiscount;
+  const calc = calculateInvoice({
+    items: items.map((i) => ({
+      description: i.nama,
+      qty: i.qty,
+      unitPrice: i.harga,
+      itemDiscount: i.diskon,
+      isLuxuryGoods: i.isLuxuryGoods || ppnRate === 12,
+    })),
+    isPkp: ppnRate > 0,
+    ppnMode: (ppnRate === 12 ? 12 : ppnRate === 0 ? 0 : 11) as 0 | 11 | 12,
+    salesDiscount,
+    downPaymentOrDeduction: globalDiscount,
+  });
 
   return (
     <div className="space-y-4">
       <div className="border border-border rounded-xl bg-card overflow-x-auto">
-        <Table className="min-w-[680px]">
+        <Table className="min-w-[660px]">
           <TableHeader className="bg-muted/50">
             <TableRow>
               <TableHead>Deskripsi Barang / Jasa</TableHead>
-              <TableHead className="w-[88px]">Qty</TableHead>
-              <TableHead className="w-[100px]">Satuan</TableHead>
-              <TableHead className="w-[160px]">Harga Satuan</TableHead>
-              <TableHead className="w-[130px]">Potongan</TableHead>
-              <TableHead className="w-[150px] text-right">Subtotal</TableHead>
-              <TableHead className="w-[56px]">
+              <TableHead className="w-[84px]">Qty</TableHead>
+              <TableHead className="w-[96px]">Satuan</TableHead>
+              <TableHead className="w-[148px]">Harga Satuan</TableHead>
+              <TableHead className="w-[124px]">Potongan Item</TableHead>
+              <TableHead className="w-[144px] text-right">Subtotal</TableHead>
+              <TableHead className="w-[52px]">
                 <span className="sr-only">Hapus</span>
               </TableHead>
             </TableRow>
@@ -203,6 +219,7 @@ export function DynamicInvoiceTable({
           <TableBody>
             {items.map((item, idx) => {
               const matchedProd = products.find((p) => p.nama_barang === item.nama);
+              const lineSubtotal = Math.max(0, item.qty * item.harga - item.diskon);
               return (
                 <TableRow key={item.id}>
                   <TableCell className="relative align-top pt-3">
@@ -219,6 +236,7 @@ export function DynamicInvoiceTable({
                                   nama: matchedProduct.nama_barang,
                                   harga: matchedProduct.harga_jual,
                                   satuan: matchedProduct.satuan,
+                                  isLuxuryGoods: Boolean(matchedProduct.is_luxury_goods),
                                 }
                               : i
                           )
@@ -229,7 +247,7 @@ export function DynamicInvoiceTable({
                     />
                     {matchedProd && (
                       <div className="text-xs text-muted-foreground font-mono mt-1 ml-1">
-                        Modal internal: {formatRupiah(matchedProd.harga_modal)}
+                        Modal: {formatRupiah(matchedProd.harga_modal)} | Stok: {matchedProd.stock_qty ?? 0}
                       </div>
                     )}
                   </TableCell>
@@ -281,13 +299,15 @@ export function DynamicInvoiceTable({
                       value={item.diskon ? item.diskon.toLocaleString('id-ID') : ''}
                       onChange={(e) => {
                         const rawValue = e.target.value.replace(/[^0-9]/g, '');
-                        updateItem(item.id, 'diskon', rawValue ? parseInt(rawValue, 10) : 0);
+                        const maxLine = Math.max(0, item.qty * item.harga);
+                        const parsed = rawValue ? parseInt(rawValue, 10) : 0;
+                        updateItem(item.id, 'diskon', Math.min(maxLine, parsed));
                       }}
                       autoComplete="off"
                     />
                   </TableCell>
                   <TableCell className="text-right font-semibold font-mono tabular-nums align-top pt-5">
-                    {formatRupiah(item.qty * item.harga - item.diskon)}
+                    {formatRupiah(lineSubtotal)}
                   </TableCell>
                   <TableCell className="align-top pt-3">
                     <Button
@@ -312,65 +332,126 @@ export function DynamicInvoiceTable({
         <Plus className="w-4 h-4" aria-hidden="true" /> Tambah Baris Barang / Jasa
       </Button>
 
+      {calc.warnings.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-1">
+            {calc.warnings.map((w, i) => (
+              <p key={i}>{w}</p>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="flex justify-end pt-2">
-        <div className="w-full lg:w-3/5 space-y-2.5 text-sm">
+        <div className="w-full lg:w-4/5 space-y-2.5 text-sm">
           <div className="flex justify-between items-center py-2 border-b border-border">
-            <span className="font-medium text-muted-foreground">Subtotal (DPP)</span>
-            <span className="font-semibold font-mono tabular-nums">{formatRupiah(subtotal)}</span>
+            <span className="font-medium text-muted-foreground">Subtotal Bruto</span>
+            <span className="font-semibold font-mono tabular-nums">{formatRupiah(calc.subtotal)}</span>
           </div>
 
           {!hideTaxAndDiscountSummary && (
             <>
+              {onSalesDiscountChange && (
+                <div className="flex justify-between items-center py-2 border-b border-border gap-3">
+                  <label htmlFor="sales-discount-input" className="font-medium text-muted-foreground">
+                    Diskon Penjualan (Mengurangi DPP sebelum PPN)
+                  </label>
+                  <Input
+                    id="sales-discount-input"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={salesDiscount ? salesDiscount.toLocaleString('id-ID') : ''}
+                    onChange={(e) => {
+                      const rawValue = e.target.value.replace(/[^0-9]/g, '');
+                      const parsed = rawValue ? parseInt(rawValue, 10) : 0;
+                      onSalesDiscountChange(Math.min(calc.subtotal, Math.max(0, parsed)));
+                    }}
+                    className="w-36 text-right font-semibold font-mono tabular-nums"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-between items-center py-2 border-b border-border">
+                <span className="font-medium text-muted-foreground">DPP Komersial</span>
+                <span className="font-semibold font-mono tabular-nums">{formatRupiah(calc.dppKomersial)}</span>
+              </div>
+
+              {ppnRate === 11 && calc.dppKomersial > 0 && (
+                <div className="flex justify-between items-center py-2 border-b border-border text-xs">
+                  <span className="font-medium text-muted-foreground">
+                    DPP Nilai Lain (11/12 &times; DPP - PMK 131/2024)
+                  </span>
+                  <span className="font-semibold font-mono tabular-nums text-foreground">
+                    {formatRupiah(calc.dppNilaiLain)}
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap justify-between items-center gap-2 py-2 border-b border-border">
-                <fieldset className="flex items-center gap-4">
-                  <legend className="sr-only">Tarif PPN</legend>
-                  <span className="font-medium text-muted-foreground">PPN</span>
-                  <div className="flex items-center gap-3">
-                    {[0, 11, 12].map((rate) => (
+                <fieldset className="flex flex-wrap items-center gap-3">
+                  <legend className="sr-only">Tarif PPN PMK 131/2024</legend>
+                  <span className="font-medium text-muted-foreground">Skema PPN</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {[
+                      { rate: 0, label: '0% (Non-PKP)' },
+                      { rate: 11, label: '12% × 11/12 (Efektif 11%)' },
+                      { rate: 12, label: '12% (BKP Mewah)' },
+                    ].map((opt) => (
                       <label
-                        key={rate}
-                        htmlFor={`ppn-rate-${rate}`}
-                        className="inline-flex items-center gap-1.5 min-h-9 px-1 text-foreground"
+                        key={opt.rate}
+                        htmlFor={`ppn-rate-${opt.rate}`}
+                        className="inline-flex items-center gap-1.5 min-h-9 px-1 text-foreground text-xs sm:text-sm"
                       >
                         <input
-                          id={`ppn-rate-${rate}`}
+                          id={`ppn-rate-${opt.rate}`}
                           type="radio"
                           name="ppn"
                           className="accent-primary w-4 h-4"
-                          checked={ppnRate === rate}
-                          onChange={() => onPpnRateChange(rate)}
+                          checked={ppnRate === opt.rate}
+                          onChange={() => onPpnRateChange(opt.rate)}
                         />
-                        <span>{rate}%</span>
+                        <span>{opt.label}</span>
                       </label>
                     ))}
                   </div>
                 </fieldset>
-                <span className="font-semibold font-mono tabular-nums">{formatRupiah(ppnAmount)}</span>
+                <span className="font-semibold font-mono tabular-nums">{formatRupiah(calc.ppnAmount)}</span>
               </div>
 
-              <div className="flex justify-between items-center py-2 border-b border-border">
-                <label htmlFor="global-discount-input" className="font-medium text-muted-foreground">
-                  Potongan Akhir (Rp)
-                </label>
-                <Input
-                  id="global-discount-input"
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="0"
-                  value={globalDiscount ? globalDiscount.toLocaleString('id-ID') : ''}
-                  onChange={(e) => {
-                    const rawValue = e.target.value.replace(/[^0-9]/g, '');
-                    onGlobalDiscountChange?.(rawValue ? parseInt(rawValue, 10) : 0);
-                  }}
-                  className="w-36 text-right font-semibold font-mono tabular-nums"
-                />
-              </div>
+              {onGlobalDiscountChange && (
+                <div className="flex justify-between items-center py-2 border-b border-border gap-3">
+                  <label htmlFor="global-discount-input" className="font-medium text-muted-foreground">
+                    Uang Muka / Potongan Akhir (Setelah PPN)
+                  </label>
+                  <Input
+                    id="global-discount-input"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={globalDiscount ? globalDiscount.toLocaleString('id-ID') : ''}
+                    onChange={(e) => {
+                      const rawValue = e.target.value.replace(/[^0-9]/g, '');
+                      const parsed = rawValue ? parseInt(rawValue, 10) : 0;
+                      onGlobalDiscountChange(Math.min(calc.totalBeforeDownPayment, Math.max(0, parsed)));
+                    }}
+                    className="w-36 text-right font-semibold font-mono tabular-nums"
+                  />
+                </div>
+              )}
 
               <div className="flex justify-between items-center pt-2 text-base">
-                <span className="font-bold text-foreground">Total Tagihan</span>
+                <span className="font-bold text-foreground">Total Tagihan Bersih</span>
                 <span className="font-bold text-primary font-mono tabular-nums text-lg">
-                  {formatRupiah(grandTotal)}
+                  {formatRupiah(calc.grandTotal)}
                 </span>
+              </div>
+              <div className="text-right text-xs italic text-muted-foreground">
+                Terbilang: {calc.terbilang}
               </div>
             </>
           )}

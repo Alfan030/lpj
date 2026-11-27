@@ -6,6 +6,7 @@ import { id } from 'date-fns/locale';
 import { Bell, LogOut, Moon, Sun, Search, Mail, Menu, FileText, Users, Package, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/providers/AuthProvider';
+import { UserProfileMenu } from '@/components/AuthGuard';
 import { useTheme } from 'next-themes';
 import { useEffect, useState, useRef } from 'react';
 import { Input } from '@/components/ui/input';
@@ -15,7 +16,7 @@ export function TopHeader() {
   const kopUrl = useStore((state) => state.kopUrl);
   const setMobileMenuOpen = useStore((state) => state.setMobileMenuOpen);
   const isMobileMenuOpen = useStore((state) => state.isMobileMenuOpen);
-  const { user, role, signOut } = useAuth();
+  const { user, authUser, role, signOut } = useAuth();
   const {
     notifications,
     unreadCount,
@@ -503,21 +504,19 @@ export function TopHeader() {
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 pl-2 sm:pl-3 border-l border-border">
-            <div
-              aria-hidden="true"
-              className="w-9 h-9 rounded-lg bg-accent text-accent-foreground flex items-center justify-center text-xs font-bold shrink-0 border border-border"
-            >
-              {getInitials(user?.email)}
-            </div>
-            <div className="hidden md:flex flex-col text-left min-w-0">
-              <span className="text-sm font-semibold text-foreground leading-tight truncate max-w-[130px]">
-                {displayUsername}
-              </span>
-              <span className="text-xs text-muted-foreground truncate max-w-[130px]">
-                Akses Terbuka
-              </span>
-            </div>
+          <div className="flex items-center pl-2 sm:pl-3 border-l border-border">
+            <UserProfileMenu
+              user={
+                authUser || {
+                  id: user?.id || 'owner-session',
+                  email: user?.email || 'owner@lpj.co.id',
+                  fullName: displayUsername,
+                  role: role === 'admin' || role === 'owner' ? 'owner' : (role as any) || 'finance',
+                  isActive: true,
+                }
+              }
+              onLogout={signOut}
+            />
           </div>
         </div>
       </div>

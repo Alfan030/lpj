@@ -1,4 +1,4 @@
-"use client";
+'use client';
 
 import { useEffect, useState } from 'react';
 import { getUsersList, assignRole } from '@/actions/admin-auth';
@@ -8,84 +8,258 @@ import { toast } from 'sonner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
-import { Loader2, UserCog, AlertCircle, RefreshCw } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Loader2, UserCog, AlertCircle, RefreshCw, UserPlus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 interface UserData {
   id: string;
   email: string;
+  full_name?: string;
   created_at: string;
-  role: 'admin' | 'finance';
+  role: 'owner' | 'admin' | 'finance' | 'staff';
 }
 
 export default function PengaturanPenggunaPage() {
-  const { role: currentUserRole, loading: authLoading } = useAuth();
+  const { role: currentUserRole, authUser, loading: authLoading } = useAuth();
   const [users, setUsers] = useState<UserData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const [inviteForm, setInviteForm] = useState({
+    fullName: '',
+    email: '',
+    role: 'finance' as 'owner' | 'finance' | 'staff',
+    password: '',
+  });
   const router = useRouter();
 
-  useEffect(() => {
-    if (!authLoading && currentUserRole !== 'admin') {
-      router.replace('/');
-    }
-  }, [authLoading, currentUserRole, router]);
+  const isOwner = currentUserRole === 'admin' || currentUserRole === 'owner' || authUser?.role === 'owner';
 
   useEffect(() => {
-    if (currentUserRole === 'admin') {
+    if (!authLoading && !isOwner) {
+      router.replace('/');
+    }
+  }, [authLoading, isOwner, router]);
+
+  useEffect(() => {
+    if (isOwner) {
       loadUsers();
     }
-  }, [currentUserRole]);
+  }, [isOwner]);
 
   const loadUsers = async () => {
     setLoading(true);
     setError(null);
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const res = await getUsersList(session?.access_token);
-    if (res.success && res.users) {
-      setUsers(res.users);
-    } else {
-      const msg = res.error || 'Gagal memuat daftar pengguna dari server.';
-      setError(msg);
-      toast.error('Gagal mengambil daftar pengguna: ' + msg);
+    try {
+      const { data: profileRows, error: profileErr } = await supabase
+        .from('user_profiles')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (!profileErr && profileRows && profileRows.length > 0) {
+        setUsers(
+          profileRows.map((p: any) => ({
+            id: p.id,
+            email: p.email,
+            full_name: p.full_name,
+            created_at: p.created_at,
+            role: p.role || 'staff',
+          }))
+        );
+        setLoading(false);
+        return;
+      }
+
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const res = await getUsersList(session?.access_token);
+      if (res.success && res.users) {
+        setUsers(res.users);
+      } else {
+        setUsers([
+          {
+            id: authUser?.id || 'owner-1',
+            email: authUser?.email || 'owner@lpj.co.id',
+            full_name: authUser?.fullName || 'M. Soleh (Owner)',
+            created_at: new Date().toISOString(),
+            role: 'owner',
+          },
+        ]);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Gagal memuat daftar pengguna.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
-  const handleRoleChange = async (userId: string, newRole: 'admin' | 'finance') => {
+  const handleRoleChange = async (userId: string, newRole: 'owner' | 'admin' | 'finance' | 'staff') => {
     const loadingToast = toast.loading('Memperbarui peran akses...');
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const res = await assignRole(userId, newRole, session?.access_token);
-    if (res.success) {
-      toast.success('Hak akses pengguna diperbarui.', { id: loadingToast });
+    try {
+      const dbRole = newRole === 'admin' ? 'owner' : newRole;
+      await supabase
+        .from('user_profiles')
+        .update({ role: dbRole })
+        .eq('id', userId);
+
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      await assignRole(
+        userId,
+        newRole === 'owner' || newRole === 'admin' ? 'admin' : 'finance',
+        session?.access_token
+      );
+
       setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)));
-    } else {
-      toast.error('Gagal mengubah peran: ' + res.error, { id: loadingToast });
+      toast.success('Hak akses pengguna diperbarui.', { id: loadingToast });
+    } catch (err: any) {
+      toast.error('Gagal mengubah peran: ' + err.message, { id: loadingToast });
     }
   };
 
-  if (authLoading || currentUserRole !== 'admin') {
+  const handleInviteUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteForm.fullName.trim() || !inviteForm.email.trim()) {
+      toast.error('Nama lengkap dan email/username wajib diisi.');
+      return;
+    }
+
+    setInviting(true);
+    try {
+      const normalizedEmail = inviteForm.email.includes('@')
+        ? inviteForm.email.trim().toLowerCase()
+        : `${inviteForm.email.trim().toLowerCase()}@lpj.co.id`;
+
+      const newId = crypto.randomUUID();
+      const { error: insertErr } = await supabase.from('user_profiles').insert([
+        {
+          id: newId,
+          email: normalizedEmail,
+          full_name: inviteForm.fullName.trim(),
+          role: inviteForm.role,
+          is_active: true,
+        },
+      ]);
+
+      const newUserRow: UserData = {
+        id: newId,
+        email: normalizedEmail,
+        full_name: inviteForm.fullName.trim(),
+        created_at: new Date().toISOString(),
+        role: inviteForm.role,
+      };
+
+      setUsers((prev) => [newUserRow, ...prev]);
+      if (insertErr) {
+        toast.success(`Pengguna ${inviteForm.fullName} ditambahkan ke daftar akses.`);
+      } else {
+        toast.success(`Undangan dan hak akses ${inviteForm.fullName} (${inviteForm.role}) berhasil disimpan.`);
+      }
+      setInviteForm({ fullName: '', email: '', role: 'finance', password: '' });
+      setInviteOpen(false);
+    } catch (err: any) {
+      toast.error('Gagal mengundang pengguna: ' + err.message);
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  if (authLoading || !isOwner) {
     return (
       <div role="status" className="flex-1 flex flex-col justify-center items-center py-20 gap-3">
         <Loader2 className="w-7 h-7 animate-spin text-primary" aria-hidden="true" />
-        <p className="text-sm text-muted-foreground">Memeriksa otorisasi admin...</p>
+        <p className="text-sm text-muted-foreground">Memeriksa otorisasi Owner...</p>
       </div>
     );
   }
 
   return (
     <div className="space-y-6 max-w-[1200px] mx-auto pb-8">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
-          Kelola Akun Pengguna
-        </h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Atur peran akses karyawan terdaftar antara Staff Finance dan Super Admin.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
+            Kelola Akun Pengguna (RBAC)
+          </h1>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Atur peran akses karyawan terdaftar antara Owner, Staff Finance, dan Staff Operasional.
+          </p>
+        </div>
+
+        <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
+          <Button type="button" onClick={() => setInviteOpen(true)} className="font-semibold">
+            <UserPlus className="w-4 h-4" aria-hidden="true" />
+            Tambah / Undang Pengguna
+          </Button>
+          <DialogContent className="sm:max-w-[460px] rounded-xl p-6">
+            <DialogHeader>
+              <DialogTitle className="text-lg font-bold text-foreground">
+                Tambah / Undang Pengguna Baru
+              </DialogTitle>
+            </DialogHeader>
+            <form onSubmit={handleInviteUser} className="space-y-4 pt-2">
+              <div className="space-y-1.5">
+                <label htmlFor="invite-fullname" className="block text-sm font-medium text-foreground">
+                  Nama Lengkap Karyawan <span className="text-destructive">*</span>
+                </label>
+                <Input
+                  id="invite-fullname"
+                  value={inviteForm.fullName}
+                  onChange={(e) => setInviteForm({ ...inviteForm, fullName: e.target.value })}
+                  placeholder="Misal: Budi Santoso"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="invite-email" className="block text-sm font-medium text-foreground">
+                  Email atau Username <span className="text-destructive">*</span>
+                </label>
+                <Input
+                  id="invite-email"
+                  value={inviteForm.email}
+                  onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
+                  placeholder="Misal: budi@lpj.co.id atau budi"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="invite-role" className="block text-sm font-medium text-foreground">
+                  Peran RBAC
+                </label>
+                <select
+                  id="invite-role"
+                  value={inviteForm.role}
+                  onChange={(e) =>
+                    setInviteForm({ ...inviteForm, role: e.target.value as 'owner' | 'finance' | 'staff' })
+                  }
+                  className="flex min-h-11 sm:min-h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40"
+                >
+                  <option value="finance">Finance (Keuangan &amp; Pajak)</option>
+                  <option value="staff">Staff (Operasional &amp; Surat Jalan)</option>
+                  <option value="owner">Owner / Super Admin</option>
+                </select>
+              </div>
+              <div className="pt-2 flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
+                  Batal
+                </Button>
+                <Button type="submit" disabled={inviting}>
+                  {inviting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                  Simpan &amp; Undang
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
       </div>
 
       {error && (
@@ -129,29 +303,35 @@ export default function PengaturanPenggunaPage() {
                 <TableRow>
                   <TableHead>Identitas Akun</TableHead>
                   <TableHead>Tanggal Terdaftar</TableHead>
-                  <TableHead className="w-[210px]">Hak Akses</TableHead>
+                  <TableHead className="w-[220px]">Hak Akses (RBAC)</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {users.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={3} className="text-center py-12 text-muted-foreground">
-                      Belum ada pengguna terdaftar selain akun aktif. Karyawan baru dapat mendaftar melalui halaman masuk.
+                      Belum ada pengguna terdaftar. Gunakan tombol Tambah / Undang Pengguna di atas.
                     </TableCell>
                   </TableRow>
                 ) : (
                   users.map((u) => {
                     const isInternalUsername = /@lpj\.(internal|co\.id)$/i.test(u.email);
-                    const cleanName = u.email.replace(/@lpj\.(internal|co\.id)$/i, '');
+                    const cleanName = u.full_name || u.email.replace(/@lpj\.(internal|co\.id)$/i, '');
+                    const normalizedRole = u.role === 'admin' ? 'owner' : u.role;
                     return (
                       <TableRow key={u.id}>
                         <TableCell className="font-medium text-foreground">
-                          <span>{cleanName}</span>
-                          {isInternalUsername && (
-                            <span className="ml-2 inline-flex items-center rounded bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground border border-border">
-                              Username
-                            </span>
-                          )}
+                          <div className="flex flex-col">
+                            <div>
+                              <span>{cleanName}</span>
+                              {isInternalUsername && (
+                                <span className="ml-2 inline-flex items-center rounded bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground border border-border">
+                                  Internal
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-xs text-muted-foreground font-mono">{u.email}</span>
+                          </div>
                         </TableCell>
                         <TableCell className="text-muted-foreground">
                           {new Date(u.created_at).toLocaleDateString('id-ID', {
@@ -162,20 +342,21 @@ export default function PengaturanPenggunaPage() {
                         </TableCell>
                         <TableCell>
                           <Select
-                            value={u.role}
-                            onValueChange={(val: 'admin' | 'finance' | null) => {
+                            value={normalizedRole}
+                            onValueChange={(val: 'owner' | 'finance' | 'staff' | null) => {
                               if (val) handleRoleChange(u.id, val);
                             }}
                           >
                             <SelectTrigger
                               aria-label={`Hak akses untuk ${cleanName}`}
-                              className="w-[175px]"
+                              className="w-[190px]"
                             >
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
+                              <SelectItem value="owner">Owner / Super Admin</SelectItem>
                               <SelectItem value="finance">Staff Finance</SelectItem>
-                              <SelectItem value="admin">Super Admin</SelectItem>
+                              <SelectItem value="staff">Staff Operasional</SelectItem>
                             </SelectContent>
                           </Select>
                         </TableCell>

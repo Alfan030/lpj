@@ -1,10 +1,12 @@
-export const formatNumber = (number: number): string => {
-  if (isNaN(number) || number === null || number === undefined) return '0';
-  const rounded = Math.round(number);
-  return rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-};
+export function formatRupiah(angka: number): string {
+  const num = Number(angka) || 0;
+  const formatted = new Intl.NumberFormat('id-ID', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(Math.abs(Math.round(num)));
+  return num < 0 ? `-Rp${formatted}` : `Rp${formatted}`;
+}
 
-export const formatRupiah = (number: number) => {
-  if (isNaN(number) || number === null || number === undefined) return 'Rp 0';
-  return 'Rp ' + formatNumber(number);
-};
+export function formatNumber(angka: number): string {
+  return new Intl.NumberFormat('id-ID').format(Number(angka) || 0);
+}

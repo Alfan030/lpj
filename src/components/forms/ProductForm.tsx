@@ -23,6 +23,9 @@ export function ProductForm({ onSuccess, initialData }: ProductFormProps) {
     satuan: initialData?.satuan || 'Pcs',
     harga_modal: initialData?.harga_modal || 0,
     harga_jual: initialData?.harga_jual || 0,
+    stock_qty: initialData?.stock_qty ?? 0,
+    min_stock: initialData?.min_stock ?? 0,
+    is_luxury_goods: Boolean(initialData?.is_luxury_goods),
   });
 
   const [margin, setMargin] = useState<number>(() => {
@@ -60,18 +63,32 @@ export function ProductForm({ onSuccess, initialData }: ProductFormProps) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="space-y-1.5">
-        <label htmlFor="prod-kode" className="block text-sm font-medium text-foreground">
-          Kode Barang (Opsional)
-        </label>
-        <Input
-          id="prod-kode"
-          value={formData.kode_barang}
-          onChange={(e) => setFormData({ ...formData, kode_barang: e.target.value })}
-          placeholder="Misal: BRG-001"
-          className="font-mono"
-        />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <label htmlFor="prod-kode" className="block text-sm font-medium text-foreground">
+            Kode Barang (SKU)
+          </label>
+          <Input
+            id="prod-kode"
+            value={formData.kode_barang}
+            onChange={(e) => setFormData({ ...formData, kode_barang: e.target.value })}
+            placeholder="Misal: BRG-001"
+            className="font-mono"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="prod-satuan" className="block text-sm font-medium text-foreground">
+            Satuan
+          </label>
+          <Input
+            id="prod-satuan"
+            value={formData.satuan}
+            onChange={(e) => setFormData({ ...formData, satuan: e.target.value })}
+            placeholder="Pcs, Kg, Rol, Unit"
+          />
+        </div>
       </div>
+
       <div className="space-y-1.5">
         <label htmlFor="prod-nama" className="block text-sm font-medium text-foreground">
           Nama Barang / Jasa <span className="text-destructive">*</span>
@@ -84,18 +101,37 @@ export function ProductForm({ onSuccess, initialData }: ProductFormProps) {
           placeholder="Masukkan nama barang atau jasa"
         />
       </div>
-      <div className="space-y-1.5">
-        <label htmlFor="prod-satuan" className="block text-sm font-medium text-foreground">
-          Satuan
-        </label>
-        <Input
-          id="prod-satuan"
-          value={formData.satuan}
-          onChange={(e) => setFormData({ ...formData, satuan: e.target.value })}
-          placeholder="Pcs, Kg, Rol, Unit"
-        />
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <label htmlFor="prod-stock" className="block text-sm font-medium text-foreground">
+            Stok Gudang Saat Ini
+          </label>
+          <Input
+            id="prod-stock"
+            type="number"
+            min="0"
+            className="font-mono tabular-nums"
+            value={formData.stock_qty}
+            onChange={(e) => setFormData({ ...formData, stock_qty: Math.max(0, Number(e.target.value) || 0) })}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="prod-min-stock" className="block text-sm font-medium text-foreground">
+            Batas Stok Minimum
+          </label>
+          <Input
+            id="prod-min-stock"
+            type="number"
+            min="0"
+            className="font-mono tabular-nums"
+            value={formData.min_stock}
+            onChange={(e) => setFormData({ ...formData, min_stock: Math.max(0, Number(e.target.value) || 0) })}
+          />
+        </div>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <label htmlFor="prod-modal" className="block text-sm font-medium text-foreground">
             Harga Modal (Rp)
@@ -166,6 +202,7 @@ export function ProductForm({ onSuccess, initialData }: ProductFormProps) {
           </div>
         </div>
       </div>
+
       <div className="pt-3 flex justify-end">
         <Button type="submit" disabled={loading} className="w-full sm:w-auto">
           {loading ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : null}
