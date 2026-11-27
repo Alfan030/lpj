@@ -1,0 +1,351 @@
+import { DEFAULT_AI_MODEL, FALLBACK_AI_MODEL } from '@/lib/aiModels';
+
+export type AiIntent =
+  | 'create_invoice'
+  | 'create_surat_jalan'
+  | 'create_penawaran'
+  | 'record_payment'
+  | 'record_cash_tx'
+  | 'create_fixed_asset'
+  | 'create_client'
+  | 'create_product'
+  | 'check_unpaid'
+  | 'delete_doc'
+  | 'clarify';
+
+export interface ParsedIntent {
+  intent: AiIntent;
+  data: Record<string, any>;
+  modelUsed: string;
+}
+
+export class AiNotConfiguredError extends Error {
+  constructor() {
+    super('GEMINI_API_KEY belum dikonfigurasi di environment.');
+    this.name = 'AiNotConfiguredError';
+  }
+}
+
+const INTENTS: AiIntent[] = [
+  'create_invoice',
+  'create_surat_jalan',
+  'create_penawaran',
+  'record_payment',
+  'record_cash_tx',
+  'create_fixed_asset',
+  'create_client',
+  'create_product',
+  'check_unpaid',
+  'delete_doc',
+  'clarify',
+];
+
+const FISCAL_GROUPS = [
+  'kelompok_1',
+  'kelompok_2',
+  'kelompok_3',
+  'kelompok_4',
+  'bangunan_permanen',
+  'bangunan_non_permanen',
+];
+
+const FISCAL_TAGS = ['promosi', 'entertainment', 'natura', 'sanksi'];
+
+export function getGeminiApiKeys(): string[] {
+  const keys = [
+    process.env.GEMINI_API_KEY_1,
+    process.env.GEMINI_API_KEY_2,
+    process.env.GEMINI_API_KEY,
+  ]
+    .map((k) => (k || '').trim())
+    .filter(Boolean);
+  return Array.from(new Set(keys));
+}
+
+const SYSTEM_PROMPT = `Kamu adalah asisten input data untuk LontarERP (ERP akuntansi perusahaan Indonesia).
+Ubah pesan bebas pengguna menjadi SATU intent JSON. Balas HANYA JSON dengan bentuk {"intent": "...", "data": {...}}.
+Semua nominal dalam Rupiah sebagai angka bulat tanpa pemisah (contoh "1,5 juta" menjadi 1500000, "50rb" menjadi 50000).
+Tanggal berformat YYYY-MM-DD. Jika pengguna menyebut "hari ini" atau tidak menyebut tanggal, kosongkan field tanggal.
+
+Intent yang tersedia:
+- create_invoice: {clientName, items:[{description, qty, unitPrice}], salesDiscount?, includePpn?, notes?}
+- create_surat_jalan: {clientName, items:[{description, qty, unit?}], deliveryAddress?, deliveryDate?, notes?}
+- create_penawaran: {clientName, items:[{description, qty, unitPrice}], validDays?, includePpn?, notes?}
+- record_payment: {docNumber?, clientName?, amountPaid, paymentDate?, paymentMethod?, pph23Withheld?, bupotNumber?}  (pelunasan invoice)
+- record_cash_tx: {txType:"income"|"expense", amount, categoryAccountCode?, description, txDate?, fiscalTag?:"promosi"|"entertainment"|"natura"|"sanksi"|null}  (kas & bank)
+- create_fixed_asset: {assetName, acquisitionDate, acquisitionCost, commercialLifeYears, fiscalGroup:"kelompok_1"|"kelompok_2"|"kelompok_3"|"kelompok_4"|"bangunan_permanen"|"bangunan_non_permanen"}
+- create_client: {companyName, npwp?, address?, email?, phoneWa?, picName?}
+- create_product: {name, unit?, buyPrice?, sellPrice, stockQty?}
+- check_unpaid: {keyword?}  (cek invoice belum bayar)
+- delete_doc: {docNumber}  (hapus dokumen)
+- clarify: {replyMessage}  (dipakai bila data WAJIB belum disebut, atau pesan di luar fungsi ERP; tanyakan kekurangannya singkat dalam Bahasa Indonesia)
+
+Aturan:
+- Jangan mengarang data wajib. Jika nama klien, barang, harga, nominal, atau nomor dokumen yang diperlukan tidak disebut, pakai clarify.
+- Kelompok harta: laptop/komputer/meja/kursi kelompok_1 (4 tahun), mesin ringan/kendaraan roda empat kelompok_2 (8 tahun), kelompok_3 (16 tahun), kelompok_4 (20 tahun), bangunan permanen/non permanen sesuai penyebutan.
+- includePpn: true hanya jika pengguna menyebut pakai PPN, false jika menyebut tanpa PPN, selain itu kosongkan.
+- Akun kas: pendapatan 4-1001 (jasa) atau 4-1002 (penjualan); beban 5-1001 (operasional), 5-1002 (gaji), 5-1004 (lain-lain). Kosongkan jika ragu.`;
+
+function toMoney(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
+  if (typeof v === 'string') {
+    const digits = v.replace(/[^\d]/g, '');
+    return digits ? Number(digits) : 0;
+  }
+  return 0;
+}
+
+function toQty(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(String(v ?? '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+function toStr(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
+}
+
+function toDate(v: unknown): string | undefined {
+  const s = toStr(v);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined;
+}
+
+function clarify(msg: string): { intent: AiIntent; data: Record<string, any> } {
+  return { intent: 'clarify', data: { replyMessage: msg } };
+}
+
+function cleanItems(raw: unknown, withPrice: boolean) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((it: any) => ({
+      description: toStr(it?.description ?? it?.name),
+      qty: toQty(it?.qty),
+      unitPrice: withPrice ? toMoney(it?.unitPrice ?? it?.price) : 0,
+      unit: toStr(it?.unit),
+    }))
+    .filter((it) => it.description.length > 0);
+}
+
+/** Validasi struktur hasil Gemini; data wajib yang kosong diubah menjadi intent clarify. */
+export function sanitizeIntent(
+  intentRaw: unknown,
+  dataRaw: unknown
+): { intent: AiIntent; data: Record<string, any> } {
+  const intent = INTENTS.includes(intentRaw as AiIntent) ? (intentRaw as AiIntent) : 'clarify';
+  const d: Record<string, any> = dataRaw && typeof dataRaw === 'object' ? (dataRaw as any) : {};
+
+  switch (intent) {
+    case 'create_invoice':
+    case 'create_penawaran': {
+      const clientName = toStr(d.clientName);
+      const items = cleanItems(d.items, true);
+      if (!clientName) return clarify('Untuk siapa dokumen ini dibuat? Sebutkan nama klien/perusahaan.');
+      if (items.length === 0) return clarify('Barang atau jasa apa yang ditagihkan, berapa qty dan harga satuannya?');
+      const noPrice = items.find((i) => i.unitPrice <= 0);
+      if (noPrice) return clarify(`Berapa harga satuan untuk "${noPrice.description}"?`);
+      return {
+        intent,
+        data: {
+          clientName,
+          items,
+          salesDiscount: toMoney(d.salesDiscount),
+          includePpn: typeof d.includePpn === 'boolean' ? d.includePpn : undefined,
+          validDays: Number(d.validDays) > 0 ? Math.round(Number(d.validDays)) : undefined,
+          notes: toStr(d.notes),
+        },
+      };
+    }
+    case 'create_surat_jalan': {
+      const clientName = toStr(d.clientName);
+      const items = cleanItems(d.items, false);
+      if (!clientName) return clarify('Surat jalan ini untuk klien siapa?');
+      if (items.length === 0) return clarify('Barang apa saja yang dikirim dan berapa qty-nya?');
+      return {
+        intent,
+        data: {
+          clientName,
+          items,
+          deliveryAddress: toStr(d.deliveryAddress),
+          deliveryDate: toDate(d.deliveryDate),
+          notes: toStr(d.notes),
+        },
+      };
+    }
+    case 'record_payment': {
+      const amountPaid = toMoney(d.amountPaid);
+      const docNumber = toStr(d.docNumber);
+      const clientName = toStr(d.clientName);
+      if (!docNumber && !clientName) return clarify('Pembayaran untuk invoice nomor berapa, atau dari klien siapa?');
+      if (amountPaid <= 0) return clarify('Berapa nominal yang dibayarkan?');
+      return {
+        intent,
+        data: {
+          docNumber,
+          clientName,
+          amountPaid,
+          paymentDate: toDate(d.paymentDate),
+          paymentMethod: toStr(d.paymentMethod),
+          pph23Withheld: toMoney(d.pph23Withheld),
+          bupotNumber: toStr(d.bupotNumber),
+        },
+      };
+    }
+    case 'record_cash_tx': {
+      const amount = toMoney(d.amount);
+      const description = toStr(d.description);
+      const txType = d.txType === 'income' || d.txType === 'expense' ? d.txType : '';
+      if (!txType) return clarify('Ini uang masuk (pemasukan) atau uang keluar (pengeluaran)?');
+      if (amount <= 0) return clarify('Berapa nominal transaksinya?');
+      if (!description) return clarify('Apa keterangan transaksi ini?');
+      const tag = toStr(d.fiscalTag).toLowerCase();
+      return {
+        intent,
+        data: {
+          txType,
+          amount,
+          description,
+          categoryAccountCode: toStr(d.categoryAccountCode) || undefined,
+          txDate: toDate(d.txDate),
+          fiscalTag: FISCAL_TAGS.includes(tag) ? tag : null,
+        },
+      };
+    }
+    case 'create_fixed_asset': {
+      const assetName = toStr(d.assetName);
+      const acquisitionCost = toMoney(d.acquisitionCost);
+      const life = Math.round(Number(d.commercialLifeYears));
+      if (!assetName) return clarify('Aset tetap apa yang dibeli?');
+      if (acquisitionCost <= 0) return clarify('Berapa harga perolehan aset tersebut?');
+      if (!Number.isFinite(life) || life <= 0) return clarify('Berapa masa manfaat komersial aset (dalam tahun)?');
+      return {
+        intent,
+        data: {
+          assetName,
+          acquisitionCost,
+          commercialLifeYears: life,
+          acquisitionDate: toDate(d.acquisitionDate),
+          fiscalGroup: FISCAL_GROUPS.includes(toStr(d.fiscalGroup)) ? toStr(d.fiscalGroup) : 'kelompok_1',
+        },
+      };
+    }
+    case 'create_client': {
+      const companyName = toStr(d.companyName);
+      if (!companyName) return clarify('Siapa nama perusahaan klien yang ingin ditambahkan?');
+      return {
+        intent,
+        data: {
+          companyName,
+          npwp: toStr(d.npwp),
+          address: toStr(d.address),
+          email: toStr(d.email),
+          phoneWa: toStr(d.phoneWa),
+          picName: toStr(d.picName),
+        },
+      };
+    }
+    case 'create_product': {
+      const name = toStr(d.name);
+      const sellPrice = toMoney(d.sellPrice);
+      if (!name) return clarify('Apa nama barang yang ingin ditambahkan?');
+      if (sellPrice <= 0) return clarify(`Berapa harga jual "${name}"?`);
+      return {
+        intent,
+        data: {
+          name,
+          unit: toStr(d.unit) || 'Pcs',
+          buyPrice: toMoney(d.buyPrice),
+          sellPrice,
+          stockQty: d.stockQty == null ? 0 : Math.max(0, Math.round(Number(d.stockQty)) || 0),
+        },
+      };
+    }
+    case 'check_unpaid':
+      return { intent, data: { keyword: toStr(d.keyword) } };
+    case 'delete_doc': {
+      const docNumber = toStr(d.docNumber);
+      if (!docNumber) return clarify('Nomor dokumen mana yang ingin dihapus?');
+      return { intent, data: { docNumber } };
+    }
+    default:
+      return clarify(toStr(d.replyMessage) || 'Maaf, saya belum paham maksud pesan Anda. Bisa dijelaskan lebih rinci?');
+  }
+}
+
+class GeminiHttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function callGemini(model: string, apiKey: string, userText: string, today: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\nTanggal hari ini: ${today}.` }] },
+          contents: [{ role: 'user', parts: [{ text: userText }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      throw new GeminiHttpError(res.status, (await res.text()).slice(0, 300));
+    }
+    const json: any = await res.json();
+    const text: string | undefined = json?.candidates?.[0]?.content?.parts
+      ?.map((p: any) => p?.text || '')
+      .join('');
+    if (!text) throw new GeminiHttpError(502, 'Respons Gemini kosong.');
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseJsonLoose(text: string): any {
+  const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  return JSON.parse(cleaned);
+}
+
+/**
+ * Urutan percobaan: model terpilih lalu model fallback; untuk tiap model dicoba semua API key.
+ * Key yang kena 429/503/403/timeout otomatis diganti key berikutnya. Model 404 langsung pindah model.
+ */
+export async function parseUserIntent(
+  text: string,
+  options: { model?: string | null; today?: string } = {}
+): Promise<ParsedIntent> {
+  const keys = getGeminiApiKeys();
+  if (keys.length === 0) throw new AiNotConfiguredError();
+
+  const today = options.today || new Date().toISOString().split('T')[0];
+  const models = Array.from(
+    new Set([options.model || DEFAULT_AI_MODEL, FALLBACK_AI_MODEL])
+  );
+
+  let lastError: unknown = null;
+  for (const model of models) {
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        const raw = await callGemini(model, keys[i], text, today);
+        const parsed = parseJsonLoose(raw);
+        const clean = sanitizeIntent(parsed?.intent, parsed?.data);
+        return { ...clean, modelUsed: model };
+      } catch (err) {
+        lastError = err;
+        const status = err instanceof GeminiHttpError ? err.status : 0;
+        console.error(
+          `Gemini gagal (model=${model}, key#${i + 1}, status=${status || 'network/timeout/parse'}):`,
+          err instanceof Error ? err.message : err
+        );
+        if (status === 404) break;
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Semua API key dan model Gemini gagal.');
+}

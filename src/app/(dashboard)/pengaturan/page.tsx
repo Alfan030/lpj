@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Upload, Trash2, Image as ImageIcon, Loader2, Save, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
+import { AI_MODELS, DEFAULT_AI_MODEL } from '@/lib/aiModels';
 
 export default function PengaturanPage() {
   const [mounted, setMounted] = useState(false);
@@ -326,6 +327,27 @@ export default function PengaturanPage() {
                   className="font-mono"
                 />
               </div>
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-border">
+              <label htmlFor="ai-model" className="block text-sm font-medium text-foreground">
+                Model AI Bot Telegram
+              </label>
+              <select
+                id="ai-model"
+                value={profileForm.ai_model || DEFAULT_AI_MODEL}
+                onChange={(e) => setProfileForm({ ...profileForm, ai_model: e.target.value })}
+                className="h-10 w-full cursor-pointer rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                {AI_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} ({m.id})
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-muted-foreground">
+                Dipakai @doklpj_bot untuk memahami perintah bebas. Bisa juga diganti lewat perintah /model di Telegram.
+              </p>
             </div>
 
             <div className="flex justify-end pt-2">

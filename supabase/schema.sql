@@ -691,3 +691,9 @@ CREATE POLICY "Allow bot & app access transaction_documents" ON public.transacti
   FOR ALL TO anon, authenticated
   USING (true)
   WITH CHECK (true);
+
+-- -----------------------------------------------------------------------------
+-- 9. MODEL AI BOT TELEGRAM
+-- -----------------------------------------------------------------------------
+ALTER TABLE IF EXISTS public.company_settings
+  ADD COLUMN IF NOT EXISTS ai_model TEXT NOT NULL DEFAULT 'gemini-3.5-flash';

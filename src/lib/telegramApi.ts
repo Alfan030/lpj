@@ -54,15 +54,33 @@ export async function sendMessage(
   }
 }
 
+export async function sendChatAction(chatId: number, action: 'typing' | 'upload_photo' | 'upload_document' = 'typing'): Promise<void> {
+  const base = getApiBase();
+  if (!base) return;
+  try {
+    const res = await fetch(`${base}/sendChatAction`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, action }),
+    });
+    if (!res.ok) {
+      console.error(`Telegram sendChatAction failed (${res.status}):`, await res.text());
+    }
+  } catch (err) {
+    console.error('Telegram sendChatAction fetch error:', err);
+  }
+}
+
+/** Mengembalikan true bila Telegram menerima foto, supaya pemanggil bisa jatuh ke ringkasan teks. */
 export async function sendPreviewPng(
   chatId: number,
   pngBuffer: Uint8Array,
   filename: string,
   caption: string,
   inlineKeyboard: InlineButton[][]
-): Promise<void> {
+): Promise<boolean> {
   const base = getApiBase();
-  if (!base) return;
+  if (!base) return false;
 
   const form = new FormData();
   form.append('chat_id', String(chatId));
@@ -79,9 +97,12 @@ export async function sendPreviewPng(
     const res = await fetch(`${base}/sendPhoto`, { method: 'POST', body: form });
     if (!res.ok) {
       console.error(`Telegram sendPhoto failed (${res.status}):`, await res.text());
+      return false;
     }
+    return true;
   } catch (err) {
     console.error('Telegram sendPhoto fetch error:', err);
+    return false;
   }
 }
 
@@ -90,9 +111,9 @@ export async function sendApprovedPdf(
   pdfBuffer: Uint8Array,
   filename: string,
   caption: string
-): Promise<void> {
+): Promise<boolean> {
   const base = getApiBase();
-  if (!base) return;
+  if (!base) return false;
 
   const form = new FormData();
   form.append('chat_id', String(chatId));
@@ -108,9 +129,12 @@ export async function sendApprovedPdf(
     const res = await fetch(`${base}/sendDocument`, { method: 'POST', body: form });
     if (!res.ok) {
       console.error(`Telegram sendDocument failed (${res.status}):`, await res.text());
+      return false;
     }
+    return true;
   } catch (err) {
     console.error('Telegram sendDocument fetch error:', err);
+    return false;
   }
 }
 

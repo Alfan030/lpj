@@ -31,7 +31,67 @@ export interface BotDbAdapter {
   queryUnpaidInvoices(
     keyword?: string
   ): Promise<{ doc_number: string; client_name: string; doc_date: string; outstanding_amount: number }[]>;
+  getAiModel(): Promise<string | null>;
+  setAiModel(model: string): Promise<void>;
+  findInvoicesForPayment(q: { docNumber?: string; clientName?: string }): Promise<PayableInvoice[]>;
+  recordPayment(p: RecordPaymentInput): Promise<{ docNumber: string; markedPaid: boolean; remaining: number }>;
+  recordCashTx(p: RecordCashTxInput): Promise<{ accountCode: string }>;
+  createFixedAsset(p: CreateFixedAssetInput): Promise<{ assetCode: string }>;
+  createClient(p: CreateClientInput): Promise<void>;
+  createProduct(p: CreateProductInput): Promise<void>;
 }
+
+export interface PayableInvoice {
+  id: number;
+  docNumber: string;
+  clientName: string;
+  grandTotal: number;
+}
+
+export interface RecordPaymentInput {
+  invoiceId: number;
+  amountPaid: number;
+  paymentDate?: string;
+  paymentMethod?: string;
+  pph23Withheld?: number;
+  bupotNumber?: string;
+}
+
+export interface RecordCashTxInput {
+  txType: 'income' | 'expense';
+  amount: number;
+  description: string;
+  categoryAccountCode?: string;
+  txDate?: string;
+  fiscalTag?: string | null;
+}
+
+export interface CreateFixedAssetInput {
+  assetName: string;
+  acquisitionDate?: string;
+  acquisitionCost: number;
+  commercialLifeYears: number;
+  fiscalGroup: string;
+}
+
+export interface CreateClientInput {
+  companyName: string;
+  npwp?: string;
+  address?: string;
+  email?: string;
+  phoneWa?: string;
+  picName?: string;
+}
+
+export interface CreateProductInput {
+  name: string;
+  unit?: string;
+  buyPrice?: number;
+  sellPrice: number;
+  stockQty?: number;
+}
+
+const todayIso = () => new Date().toISOString().split('T')[0];
 
 function getBotSupabaseClient() {
   const admin = getAdminClient();
@@ -626,5 +686,214 @@ export const supabaseBotDb: BotDbAdapter = {
         r.doc_number.toLowerCase().includes(q) ||
         r.client_name.toLowerCase().includes(q)
     );
+  },
+
+  async getAiModel() {
+    const sb = getBotSupabaseClient();
+    try {
+      const { data } = await sb.from('company_settings').select('ai_model').limit(1).maybeSingle();
+      return (data?.ai_model as string | undefined) || null;
+    } catch {
+      return null;
+    }
+  },
+
+  async setAiModel(model: string) {
+    const sb = getBotSupabaseClient();
+    const { data: row, error: readErr } = await sb
+      .from('company_settings')
+      .select('id')
+      .limit(1)
+      .maybeSingle();
+    if (readErr) throw new Error(`Gagal membaca company_settings: ${readErr.message}`);
+
+    if (row?.id) {
+      const { error } = await sb
+        .from('company_settings')
+        .update({ ai_model: model, updated_at: new Date().toISOString() })
+        .eq('id', row.id);
+      if (error) throw new Error(`Gagal menyimpan model AI (jalankan migrasi kolom ai_model): ${error.message}`);
+    } else {
+      const { error } = await sb
+        .from('company_settings')
+        .insert([{ company_name: DEFAULT_COMPANY_SETTINGS.company_name, ai_model: model }]);
+      if (error) throw new Error(`Gagal menyimpan model AI: ${error.message}`);
+    }
+  },
+
+  async findInvoicesForPayment({ docNumber, clientName }) {
+    const sb = getBotSupabaseClient();
+    let query = sb
+      .from('documents')
+      .select('id, nomor_internal, grand_total, approval_status, deleted_at, clients(nama_perusahaan)')
+      .eq('tipe_dokumen', 'Invoice')
+      .eq('status_pembayaran', 'Belum Dibayar')
+      .order('tanggal_dokumen', { ascending: true });
+
+    if (docNumber) query = query.ilike('nomor_internal', `%${docNumber}%`);
+
+    const { data, error } = await query;
+    if (error) throw new Error(`Gagal mencari invoice: ${error.message}`);
+
+    const q = (clientName || '').toLowerCase();
+    return (data || [])
+      .filter((d: any) => !d.deleted_at && (!d.approval_status || d.approval_status === 'approved'))
+      .map((d: any) => ({
+        id: Number(d.id),
+        docNumber: String(d.nomor_internal),
+        clientName: String(d.clients?.nama_perusahaan || '-'),
+        grandTotal: Number(d.grand_total) || 0,
+      }))
+      .filter((d) => !q || d.clientName.toLowerCase().includes(q));
+  },
+
+  async recordPayment(p: RecordPaymentInput) {
+    const sb = getBotSupabaseClient();
+    const { data: doc, error: docErr } = await sb
+      .from('documents')
+      .select('id, nomor_internal, grand_total, kategori_akun')
+      .eq('id', p.invoiceId)
+      .single();
+    if (docErr || !doc) throw new Error('Invoice tidak ditemukan.');
+
+    const amount = Math.round(p.amountPaid);
+    const pph = Math.max(0, Math.round(p.pph23Withheld || 0));
+    const settled = amount + pph;
+    const grandTotal = Number(doc.grand_total) || 0;
+    const fullyPaid = settled >= grandTotal - 1;
+    const date = p.paymentDate || todayIso();
+    const revenueAccount = doc.kategori_akun || '4-1001';
+
+    const parts = [`Pembayaran Invoice ${doc.nomor_internal}`];
+    if (p.paymentMethod) parts.push(`via ${p.paymentMethod}`);
+    if (pph > 0) parts.push(`PPh 23 dipotong Rp${pph.toLocaleString('id-ID')}${p.bupotNumber ? ` (Bupot ${p.bupotNumber})` : ''}`);
+    if (!fullyPaid) parts.push('(pembayaran sebagian)');
+    const keterangan = `[MASUK] ${parts.join(' ')}`;
+
+    const entries: any[] = [
+      { kode_akun: '1-1001', tipe_mutasi: 'DEBIT', nominal: amount, keterangan, tanggal_transaksi: date },
+    ];
+    if (pph > 0) {
+      entries.push({ kode_akun: '1-1004', tipe_mutasi: 'DEBIT', nominal: pph, keterangan, tanggal_transaksi: date });
+    }
+    entries.push({ kode_akun: revenueAccount, tipe_mutasi: 'KREDIT', nominal: settled, keterangan, tanggal_transaksi: date });
+
+    const { error: jErr } = await sb.from('journals').insert(entries);
+    if (jErr) throw new Error(`Gagal mencatat jurnal kas: ${jErr.message}`);
+
+    if (fullyPaid) {
+      const { error: uErr } = await sb
+        .from('documents')
+        .update({ status_pembayaran: 'Sudah Dibayar' })
+        .eq('id', p.invoiceId);
+      if (uErr) throw new Error(`Jurnal tercatat, tetapi status invoice gagal diperbarui: ${uErr.message}`);
+
+      await sb
+        .from('transaction_documents')
+        .update({ payment_status: 'paid', paid_amount: grandTotal })
+        .eq('web_document_id', p.invoiceId)
+        .then(() => {}, () => {});
+    }
+
+    await sb
+      .from('notifications')
+      .insert([
+        {
+          title: 'Pembayaran Diterima (Telegram)',
+          message: `Invoice ${doc.nomor_internal} menerima Rp${settled.toLocaleString('id-ID')}`,
+          type: 'success',
+        },
+      ])
+      .then(() => {}, () => {});
+
+    return {
+      docNumber: String(doc.nomor_internal),
+      markedPaid: fullyPaid,
+      remaining: Math.max(0, grandTotal - settled),
+    };
+  },
+
+  async recordCashTx(p: RecordCashTxInput) {
+    const sb = getBotSupabaseClient();
+    const defaultAccount = p.txType === 'income' ? '4-1001' : '5-1001';
+    let accountCode = p.categoryAccountCode || defaultAccount;
+
+    const { data: coaRow } = await sb.from('coa').select('kode_akun').eq('kode_akun', accountCode).maybeSingle();
+    if (!coaRow) accountCode = defaultAccount;
+
+    const date = p.txDate || todayIso();
+    const tag = p.fiscalTag ? `[${p.fiscalTag.toUpperCase()}] ` : '';
+    const label = p.txType === 'income' ? '[MASUK]' : '[KELUAR]';
+    const keterangan = `${label} ${tag}${p.description}`;
+    const amount = Math.round(p.amount);
+    const cashType = p.txType === 'income' ? 'DEBIT' : 'KREDIT';
+    const otherType = p.txType === 'income' ? 'KREDIT' : 'DEBIT';
+
+    const { error } = await sb.from('journals').insert([
+      { kode_akun: '1-1001', tipe_mutasi: cashType, nominal: amount, keterangan, tanggal_transaksi: date },
+      { kode_akun: accountCode, tipe_mutasi: otherType, nominal: amount, keterangan, tanggal_transaksi: date },
+    ]);
+    if (error) throw new Error(`Gagal mencatat transaksi kas: ${error.message}`);
+    return { accountCode };
+  },
+
+  async createFixedAsset(p: CreateFixedAssetInput) {
+    const sb = getBotSupabaseClient();
+    const { count } = await sb.from('fixed_assets').select('id', { count: 'exact', head: true });
+    const baseRow = {
+      asset_name: p.assetName,
+      acquisition_date: p.acquisitionDate || todayIso(),
+      acquisition_cost: Math.round(p.acquisitionCost),
+      residual_value: 0,
+      commercial_life_years: p.commercialLifeYears,
+      fiscal_group: p.fiscalGroup,
+      depreciation_method: 'straight_line',
+    };
+
+    let assetCode = `AST-${String((count || 0) + 1).padStart(3, '0')}`;
+    let { error } = await sb.from('fixed_assets').insert([{ ...baseRow, asset_code: assetCode }]);
+    if (error) {
+      assetCode = `AST-${Date.now().toString().slice(-6)}`;
+      const retry = await sb.from('fixed_assets').insert([{ ...baseRow, asset_code: assetCode }]);
+      error = retry.error;
+    }
+    if (error) throw new Error(`Gagal menyimpan aset tetap: ${error.message}`);
+    return { assetCode };
+  },
+
+  async createClient(p: CreateClientInput) {
+    const sb = getBotSupabaseClient();
+    const basic = {
+      nama_perusahaan: p.companyName,
+      npwp: p.npwp || null,
+      alamat_lengkap: p.address || '-',
+    };
+    let { error } = await sb.from('clients').insert([
+      { ...basic, email: p.email || null, phone_wa: p.phoneWa || null, pic_name: p.picName || null },
+    ]);
+    if (error) {
+      const retry = await sb.from('clients').insert([basic]);
+      error = retry.error;
+    }
+    if (error) throw new Error(`Gagal menyimpan klien: ${error.message}`);
+  },
+
+  async createProduct(p: CreateProductInput) {
+    const sb = getBotSupabaseClient();
+    const basic = {
+      kode_barang: null,
+      nama_barang: p.name,
+      satuan: p.unit || 'Pcs',
+      harga_modal: p.buyPrice || 0,
+      harga_jual: p.sellPrice,
+    };
+    let { error } = await sb.from('products').insert([
+      { ...basic, stock_qty: p.stockQty ?? 0, min_stock: 0, is_luxury_goods: false },
+    ]);
+    if (error) {
+      const retry = await sb.from('products').insert([basic]);
+      error = retry.error;
+    }
+    if (error) throw new Error(`Gagal menyimpan barang: ${error.message}`);
   },
 };

@@ -55,6 +55,7 @@ export interface CompanySettings {
   coretax_sector: string;
   is_pkp: boolean;
   default_tax_regime: string;
+  ai_model?: string;
 }
 
 export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
@@ -75,6 +76,7 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   coretax_sector: '1C',
   is_pkp: true,
   default_tax_regime: 'pasal_31e',
+  ai_model: 'gemini-3.5-flash',
 };
 
 const DEFAULT_COAS = [

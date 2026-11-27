@@ -1,24 +1,51 @@
 import {
   answerCallbackQuery,
   sendApprovedPdf,
+  sendChatAction,
   sendMessage,
   sendPreviewPng,
   verifyWebhookSecret,
+  type InlineButton,
 } from '@/lib/telegramApi';
 import {
   generateApprovedPdfBytes,
   renderPreviewPngBytes,
 } from '@/lib/documentRenderer';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
-import { supabaseBotDb, type BotDbAdapter } from '@/lib/telegramBotDb';
+import { supabaseBotDb, type BotDbAdapter, type BotDbUser } from '@/lib/telegramBotDb';
+import { parseUserIntent, AiNotConfiguredError, type AiIntent } from '@/lib/telegramAiParser';
+import { AI_MODELS, DEFAULT_AI_MODEL, aiModelLabel, isValidAiModel } from '@/lib/aiModels';
+
+export const maxDuration = 60;
 
 const fmtRp = (n: number) => `Rp${Math.round(n).toLocaleString('id-ID')}`;
+
+const esc = (s: unknown) =>
+  String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+type DocType = 'invoice' | 'surat_jalan' | 'penawaran';
+
+const FINANCE_INTENTS = new Set<AiIntent>(['record_payment', 'record_cash_tx', 'create_fixed_asset']);
+
+const FISCAL_GROUP_LABEL: Record<string, string> = {
+  kelompok_1: 'Kelompok 1 (4 th)',
+  kelompok_2: 'Kelompok 2 (8 th)',
+  kelompok_3: 'Kelompok 3 (16 th)',
+  kelompok_4: 'Kelompok 4 (20 th)',
+  bangunan_permanen: 'Bangunan Permanen',
+  bangunan_non_permanen: 'Bangunan Non Permanen',
+};
 
 export function createTelegramWebhookHandler(db: BotDbAdapter) {
   return async function POST(req: Request): Promise<Response> {
     if (!verifyWebhookSecret(req.headers.get('x-telegram-bot-api-secret-token'))) {
       return new Response('Unauthorized', { status: 401 });
     }
+
+    let errorChatId: number | undefined;
 
     try {
       const update = await req.json();
@@ -27,19 +54,22 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 
       const chatId: number | undefined = message?.chat?.id ?? callback?.message?.chat?.id;
       if (!chatId) return Response.json({ ok: true });
+      errorChatId = chatId;
 
       const rawText: string = (message?.text || '').trim();
       const firstToken = rawText.split(/\s+/)[0]?.toLowerCase() || '';
-      const normalizedCommand = firstToken.split('@')[0];
+      const normalizedCommand = firstToken.startsWith('/') ? firstToken.split('@')[0] : '';
 
-      // 1. Proses /start SEBELUM pengecekan whitelist Chat ID agar pengguna langsung mendapatkan Chat ID
+      if (rawText) await sendChatAction(chatId, 'typing');
+
+      // 1. /start diproses SEBELUM pengecekan whitelist agar pengguna langsung mendapat Chat ID
       if (normalizedCommand === '/start') {
         const existingUser = await db.findUserByChatId(chatId);
         if (existingUser) {
           await db.upsertSession(chatId, existingUser.id, 'idle', 'start', {});
           await sendMessage(
             chatId,
-            `👋 Halo <b>${existingUser.fullName}</b>!\nChat ID Anda: <code>${chatId}</code> (Peran: <b>${existingUser.role.toUpperCase()}</b>).`
+            `👋 Halo <b>${esc(existingUser.fullName)}</b>!\nChat ID Anda: <code>${chatId}</code> (Peran: <b>${existingUser.role.toUpperCase()}</b>).\n\nAnda bisa mengetik perintah bebas, contoh: <i>"buatkan invoice untuk PT Maju 10 kertas A4 @55000"</i>.`
           );
           await showMainMenu(chatId, existingUser.fullName);
         } else {
@@ -51,7 +81,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         return Response.json({ ok: true });
       }
 
-      // 2. Proses /claim <PIN> SEBELUM pengecekan whitelist Chat ID
+      // 2. /claim <PIN> juga diproses SEBELUM pengecekan whitelist
       if (normalizedCommand === '/claim') {
         const suppliedPin = rawText.slice(firstToken.length).trim();
         if (!suppliedPin) {
@@ -69,7 +99,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         if (claimed) {
           await sendMessage(
             chatId,
-            `✅ <b>Otorisasi Berhasil!</b>\nChat ID <code>${chatId}</code> kini terdaftar sebagai <b>Owner</b> (${claimed.fullName}).`
+            `✅ <b>Otorisasi Berhasil!</b>\nChat ID <code>${chatId}</code> kini terdaftar sebagai <b>Owner</b> (${esc(claimed.fullName)}).`
           );
           await showMainMenu(chatId, claimed.fullName);
         } else {
@@ -88,7 +118,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         return Response.json({ ok: true });
       }
 
-      // Tangani Tombol Inline Keyboard (Callback Query)
+      // Tombol Inline Keyboard (Callback Query)
       if (callback) {
         const data: string = callback.data || '';
         await answerCallbackQuery(callback.id);
@@ -98,15 +128,33 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           return Response.json({ ok: true });
         }
 
+        if (data.startsWith('model:')) {
+          if (user.role === 'staff') {
+            await sendMessage(chatId, '⛔ Hanya peran <b>Owner</b> atau <b>Finance</b> yang dapat mengganti model AI.');
+            return Response.json({ ok: true });
+          }
+          const modelId = data.slice('model:'.length);
+          if (!isValidAiModel(modelId)) {
+            await sendMessage(chatId, '⚠️ Model AI tidak dikenali.');
+            return Response.json({ ok: true });
+          }
+          await db.setAiModel(modelId);
+          await sendMessage(
+            chatId,
+            `✅ Model AI aktif diganti ke <b>${esc(aiModelLabel(modelId))}</b> (<code>${modelId}</code>). Pengaturan ini juga tampil di menu Pengaturan web.`
+          );
+          return Response.json({ ok: true });
+        }
+
         if (data.startsWith('create:')) {
-          const docType = data.split(':')[1] as 'invoice' | 'surat_jalan' | 'penawaran';
+          const docType = data.split(':')[1] as DocType;
           await db.upsertSession(chatId, user.id, `create_${docType}`, 'await_client', {
             docType,
             items: [],
           });
           await sendMessage(
             chatId,
-            `📝 <b>Buat ${docType.replace('_', ' ').toUpperCase()}</b>\n\nMasukkan <b>Nama Perusahaan / Klien</b>:`
+            `📝 <b>Buat ${docType.replace('_', ' ').toUpperCase()}</b>\n\nMasukkan <b>Nama Perusahaan / Klien</b>:\n\n<i>Tip: Anda juga bisa langsung mengetik kalimat bebas, contoh "invoice PT Maju 10 kertas A4 @55000".</i>`
           );
           return Response.json({ ok: true });
         }
@@ -143,15 +191,39 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             }
           }
           const finalDoc = await db.approveDocument(draftId);
-          const pdfBytes = await generateApprovedPdfBytes(finalDoc || approvedDoc!);
+          const docForPdf = finalDoc || approvedDoc!;
+          const pdfBytes = await generateApprovedPdfBytes(docForPdf);
           await db.attachApprovedPdfUrl(draftId, pdfBytes);
           await db.upsertSession(chatId, user.id, 'idle', 'start', {});
-          await sendApprovedPdf(
+
+          const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForPdf.docNumber)}</code>\nKlien: ${esc(docForPdf.clientName)}\nTotal: <b>${fmtRp(docForPdf.grandTotal)}</b>`;
+          const pdfSent = await sendApprovedPdf(
             chatId,
             pdfBytes,
-            `${finalDoc.docNumber.replace(/\//g, '-')}.pdf`,
-            `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${finalDoc.docNumber}</code>\nKlien: ${finalDoc.clientName}\nTotal: <b>${fmtRp(finalDoc.grandTotal)}</b>`
+            `${docForPdf.docNumber.replace(/\//g, '-')}.pdf`,
+            approvedCaption
           );
+          if (!pdfSent) {
+            await sendMessage(
+              chatId,
+              `${approvedCaption}\n\n⚠️ PDF gagal terkirim ke chat, tetapi dokumen sudah tersimpan di Web (menu Arsip).`
+            );
+          }
+          return Response.json({ ok: true });
+        }
+
+        // Konfirmasi hasil parsing AI (pembayaran, kas, aset, klien, barang)
+        if (data === 'ai_confirm') {
+          const session = await db.getSession(chatId);
+          if (!session || session.current_flow !== 'ai_pending' || session.step !== 'await_confirm') {
+            await sendMessage(chatId, '⚠️ Tidak ada data yang menunggu konfirmasi. Silakan kirim perintah lagi.');
+            return Response.json({ ok: true });
+          }
+          // Reset sesi lebih dulu supaya tap ganda tidak menyimpan data dua kali
+          await db.upsertSession(chatId, user.id, 'idle', 'start', {});
+          const { intent, data: pending } = session.draft_payload as { intent: AiIntent; data: Record<string, any> };
+          const resultText = await executePending(db, user, intent, pending);
+          await sendMessage(chatId, resultText);
           return Response.json({ ok: true });
         }
 
@@ -167,8 +239,8 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           await sendMessage(
             chatId,
             deleted
-              ? `🗑️ Dokumen <code>${deleted.docNumber}</code> berhasil dihapus (soft-delete) dan disinkronkan dengan web.`
-              : `⚠️ Dokumen <code>${docNumber}</code> tidak ditemukan atau sudah dihapus.`
+              ? `🗑️ Dokumen <code>${esc(deleted.docNumber)}</code> berhasil dihapus (soft-delete) dan disinkronkan dengan web.`
+              : `⚠️ Dokumen <code>${esc(docNumber)}</code> tidak ditemukan atau sudah dihapus.`
           );
           return Response.json({ ok: true });
         }
@@ -178,34 +250,59 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           await sendMessage(chatId, '❌ Proses dibatalkan. Ketik /menu untuk kembali ke menu utama.');
           return Response.json({ ok: true });
         }
+
+        return Response.json({ ok: true });
       }
 
-      // Tangani Pesan Teks & Perintah Slash
+      // Pesan Teks & Perintah Slash
       if (!rawText) return Response.json({ ok: true });
 
-      if (rawText === '/start' || rawText === '/menu') {
+      if (normalizedCommand === '/menu') {
         await db.upsertSession(chatId, user.id, 'idle', 'start', {});
         await showMainMenu(chatId, user.fullName);
         return Response.json({ ok: true });
       }
 
-      if (rawText.startsWith('/unpaid')) {
-        const keyword = rawText.replace('/unpaid', '').trim();
+      if (normalizedCommand === '/model') {
+        const current = (await db.getAiModel()) || DEFAULT_AI_MODEL;
+        await sendMessage(
+          chatId,
+          `🤖 <b>Model AI</b>\nAktif saat ini: <b>${esc(aiModelLabel(current))}</b> (<code>${current}</code>)\n\nPilih model untuk memahami perintah bebas Anda:`,
+          AI_MODELS.map((m) => [
+            { text: `${m.id === current ? '✅ ' : ''}${m.label}`, callback_data: `model:${m.id}` },
+          ])
+        );
+        return Response.json({ ok: true });
+      }
+
+      if (normalizedCommand === '/unpaid') {
+        const keyword = rawText.slice(firstToken.length).trim();
         await handleUnpaidQuery(db, chatId, keyword || undefined);
         return Response.json({ ok: true });
       }
 
-      // Jalankan State Machine Sesi (Create / Delete)
-      const session = await db.getSession(chatId);
-      if (!session || session.current_flow === 'idle') {
+      if (normalizedCommand) {
         await showMainMenu(chatId, user.fullName);
         return Response.json({ ok: true });
       }
 
-      if (session.current_flow === 'delete_doc' && session.step === 'await_doc_number') {
+      // Wizard tahap demi tahap hanya aktif bila pengguna sedang menunggu input langkah tertentu
+      const session = await db.getSession(chatId);
+      const flow = session?.current_flow || 'idle';
+      const step = session?.step || 'start';
+      const wizardActive =
+        (flow.startsWith('create_') && (step === 'await_client' || step === 'await_items')) ||
+        (flow === 'delete_doc' && step === 'await_doc_number');
+
+      if (!wizardActive) {
+        await handleAiMessage(db, chatId, user, rawText);
+        return Response.json({ ok: true });
+      }
+
+      if (flow === 'delete_doc' && step === 'await_doc_number') {
         await sendMessage(
           chatId,
-          `⚠️ Yakin ingin menghapus dokumen <code>${rawText}</code>? Dokumen akan hilang dari daftar aktif web.`,
+          `⚠️ Yakin ingin menghapus dokumen <code>${esc(rawText)}</code>? Dokumen akan hilang dari daftar aktif web.`,
           [
             [
               { text: '✅ Ya, Hapus Dokumen', callback_data: `confirm_del:${rawText}` },
@@ -216,23 +313,23 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         return Response.json({ ok: true });
       }
 
-      if (session.current_flow.startsWith('create_')) {
-        const payload = session.draft_payload || {};
+      if (flow.startsWith('create_')) {
+        const payload = session!.draft_payload || {};
 
-        if (session.step === 'await_client') {
+        if (step === 'await_client') {
           payload.clientName = rawText;
-          await db.upsertSession(chatId, user.id, session.current_flow, 'await_items', payload);
+          await db.upsertSession(chatId, user.id, flow, 'await_items', payload);
           const isSj = payload.docType === 'surat_jalan';
           await sendMessage(
             chatId,
             isSj
-              ? `Klien: <b>${rawText}</b>\n\nKirim rincian barang dikirim per baris:\n<code>Nama Barang | Qty</code>\n\nContoh:\n<code>Plat Baja 5mm | 10\nPipa Besi | 5</code>`
-              : `Klien: <b>${rawText}</b>\n\nKirim rincian barang/jasa per baris:\n<code>Nama Barang | Qty | Harga Satuan</code>\n\nContoh:\n<code>Kertas A4 | 10 | 55000\nTinta Printer | 2 | 120000</code>`
+              ? `Klien: <b>${esc(rawText)}</b>\n\nKirim rincian barang dikirim per baris:\n<code>Nama Barang | Qty</code>\n\nContoh:\n<code>Plat Baja 5mm | 10\nPipa Besi | 5</code>`
+              : `Klien: <b>${esc(rawText)}</b>\n\nKirim rincian barang/jasa per baris:\n<code>Nama Barang | Qty | Harga Satuan</code>\n\nContoh:\n<code>Kertas A4 | 10 | 55000\nTinta Printer | 2 | 120000</code>`
           );
           return Response.json({ ok: true });
         }
 
-        if (session.step === 'await_items') {
+        if (step === 'await_items') {
           const items = rawText
             .split('\n')
             .map((line) => line.split('|').map((s) => s.trim()))
@@ -253,35 +350,12 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 
           const company = await db.getCompanySettings();
           const calc = calculateInvoice({ items, isPkp: company.isPkp });
-
-          const draft = await db.createDraftDocument({
+          await sendDraftPreview(db, chatId, user, {
             docType: payload.docType,
             clientName: payload.clientName,
             items,
-            ...calc,
-            createdBy: user.id,
-            sourceChannel: 'telegram',
-            approvalStatus: 'draft_telegram',
+            calc,
           });
-
-          await db.upsertSession(chatId, user.id, session.current_flow, 'await_approval', {
-            ...payload,
-            draftId: draft.id,
-            renderPayload: draft.renderPayload,
-          });
-
-          const previewBytes = await renderPreviewPngBytes(draft.renderPayload);
-
-          await sendPreviewPng(
-            chatId,
-            previewBytes,
-            `PREVIEW_${draft.docNumber.replace(/\//g, '-')}.png`,
-            `🖼️ <b>Preview Dokumen (Draft)</b>\nNo: <code>${draft.docNumber}</code>\nKlien: ${payload.clientName}\nTotal: <b>${fmtRp(draft.renderPayload.grandTotal)}</b>\n\n<i>Dokumen baru masuk ke web &amp; dibuatkan PDF setelah Anda menekan Approve.</i>`,
-            [
-              [{ text: '✅ Approve, Simpan ke Web & Kirim PDF', callback_data: `approve:${draft.id}` }],
-              [{ text: '🗑️ Batalkan Draft', callback_data: 'cancel' }],
-            ]
-          );
           return Response.json({ ok: true });
         }
       }
@@ -289,15 +363,372 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       return Response.json({ ok: true });
     } catch (err: any) {
       console.error('Telegram Webhook Error:', err);
+      if (errorChatId) {
+        await sendMessage(
+          errorChatId,
+          `⚠️ Terjadi kendala saat memproses permintaan: ${esc(err?.message || 'kesalahan tidak diketahui')}\nKetik /menu untuk memulai ulang.`
+        );
+      }
       return Response.json({ ok: true });
     }
   };
 }
 
+interface DraftInput {
+  docType: DocType;
+  clientName: string;
+  items: { description: string; qty: number; unitPrice: number }[];
+  calc: ReturnType<typeof calculateInvoice>;
+  extraLines?: string[];
+}
+
+/**
+ * Simpan draft, kirim Preview PNG, dan jatuh ke ringkasan teks lengkap bila PNG gagal dirender
+ * atau gagal terkirim, sehingga tombol Approve selalu sampai ke pengguna.
+ */
+async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUser, input: DraftInput) {
+  const draft = await db.createDraftDocument({
+    docType: input.docType,
+    clientName: input.clientName,
+    items: input.items,
+    ...input.calc,
+    createdBy: user.id,
+    sourceChannel: 'telegram',
+    approvalStatus: 'draft_telegram',
+  });
+
+  await db.upsertSession(chatId, user.id, `create_${input.docType}`, 'await_approval', {
+    docType: input.docType,
+    clientName: input.clientName,
+    draftId: draft.id,
+    renderPayload: draft.renderPayload,
+  });
+
+  const doc = draft.renderPayload;
+  const isSj = input.docType === 'surat_jalan';
+  const buttons: InlineButton[][] = [
+    [{ text: '✅ Approve, Simpan ke Web & Kirim PDF', callback_data: `approve:${draft.id}` }],
+    [{ text: '🗑️ Batalkan Draft', callback_data: 'cancel' }],
+  ];
+  const extra = (input.extraLines || []).filter(Boolean).map(esc);
+
+  const caption =
+    `🖼️ <b>Preview Dokumen (Draft)</b>\nNo: <code>${esc(draft.docNumber)}</code>\nKlien: ${esc(input.clientName)}` +
+    (isSj ? '' : `\nTotal: <b>${fmtRp(doc.grandTotal)}</b>`) +
+    `\n\n<i>Dokumen masuk ke Web dan dibuatkan PDF setelah Anda menekan Approve.</i>`;
+
+  let photoSent = false;
+  try {
+    const previewBytes = await renderPreviewPngBytes(doc);
+    photoSent = await sendPreviewPng(
+      chatId,
+      previewBytes,
+      `PREVIEW_${draft.docNumber.replace(/\//g, '-')}.png`,
+      caption,
+      buttons
+    );
+  } catch (err) {
+    console.error('Preview PNG gagal dirender:', err);
+  }
+
+  if (photoSent) {
+    if (extra.length) await sendMessage(chatId, extra.join('\n'));
+    return;
+  }
+
+  const itemLines = doc.items.map(
+    (it, i) =>
+      `${i + 1}. ${esc(it.description)} x${it.qty}` + (isSj ? '' : ` @ ${fmtRp(it.unitPrice)} = ${fmtRp(it.qty * it.unitPrice)}`)
+  );
+  const totals = isSj
+    ? ''
+    : `\n\nSubtotal: ${fmtRp(doc.subtotal)}` +
+      (doc.salesDiscount > 0 ? `\nDiskon: ${fmtRp(doc.salesDiscount)}` : '') +
+      (doc.ppnAmount > 0 ? `\nPPN: ${fmtRp(doc.ppnAmount)}` : '') +
+      `\n<b>Total: ${fmtRp(doc.grandTotal)}</b>`;
+
+  await sendMessage(
+    chatId,
+    `📄 <b>Ringkasan Dokumen (Draft)</b>\n<i>Gambar preview tidak dapat ditampilkan, berikut ringkasan teksnya.</i>\n\nNo: <code>${esc(draft.docNumber)}</code>\nKlien: ${esc(input.clientName)}\n\n${itemLines.join('\n')}${totals}${extra.length ? `\n\n${extra.join('\n')}` : ''}\n\n<i>Dokumen masuk ke Web dan dibuatkan PDF setelah Anda menekan Approve.</i>`,
+    buttons
+  );
+}
+
+async function handleAiMessage(db: BotDbAdapter, chatId: number, user: BotDbUser, text: string) {
+  const model = (await db.getAiModel()) || DEFAULT_AI_MODEL;
+
+  let parsed;
+  try {
+    parsed = await parseUserIntent(text, { model });
+  } catch (err) {
+    if (err instanceof AiNotConfiguredError) {
+      await sendMessage(
+        chatId,
+        'ℹ️ Fitur chat AI belum aktif karena <code>GEMINI_API_KEY_1</code> belum diisi di Vercel. Silakan gunakan menu di bawah.'
+      );
+    } else {
+      console.error('Parsing AI gagal:', err);
+      await sendMessage(
+        chatId,
+        '⚠️ AI sedang tidak dapat dihubungi (semua API key/model gagal). Coba lagi sebentar, atau gunakan menu di bawah.'
+      );
+    }
+    await showMainMenu(chatId, user.fullName);
+    return;
+  }
+
+  const { intent, data } = parsed;
+
+  if (intent === 'clarify') {
+    await sendMessage(chatId, `💬 ${esc(data.replyMessage)}`);
+    return;
+  }
+
+  if (FINANCE_INTENTS.has(intent) && user.role === 'staff') {
+    await sendMessage(chatId, '⛔ Pencatatan pembayaran, kas, dan aset tetap hanya untuk peran <b>Owner</b> atau <b>Finance</b>.');
+    return;
+  }
+
+  switch (intent) {
+    case 'create_invoice':
+    case 'create_penawaran':
+    case 'create_surat_jalan': {
+      const docType: DocType =
+        intent === 'create_invoice' ? 'invoice' : intent === 'create_penawaran' ? 'penawaran' : 'surat_jalan';
+      const company = await db.getCompanySettings();
+      const calc = calculateInvoice({
+        items: data.items,
+        isPkp: company.isPkp,
+        ppnMode: data.includePpn === false ? 0 : data.includePpn === true ? 11 : undefined,
+        salesDiscount: data.salesDiscount,
+      });
+      const extraLines: string[] = [];
+      if (data.validDays) extraLines.push(`Masa berlaku penawaran: ${data.validDays} hari`);
+      if (data.deliveryAddress) extraLines.push(`Alamat kirim: ${data.deliveryAddress}`);
+      if (data.deliveryDate) extraLines.push(`Tanggal kirim: ${data.deliveryDate}`);
+      if (data.notes) extraLines.push(`Catatan: ${data.notes}`);
+      for (const w of calc.warnings) extraLines.push(w);
+      await sendDraftPreview(db, chatId, user, {
+        docType,
+        clientName: data.clientName,
+        items: data.items.map((i: any) => ({ description: i.description, qty: i.qty, unitPrice: i.unitPrice })),
+        calc,
+        extraLines,
+      });
+      return;
+    }
+
+    case 'check_unpaid':
+      await handleUnpaidQuery(db, chatId, data.keyword || undefined);
+      return;
+
+    case 'delete_doc': {
+      if (user.role === 'staff') {
+        await sendMessage(chatId, '⛔ Hanya peran <b>Owner</b> atau <b>Finance</b> yang dapat menghapus dokumen.');
+        return;
+      }
+      await sendMessage(
+        chatId,
+        `⚠️ Yakin ingin menghapus dokumen <code>${esc(data.docNumber)}</code>? Dokumen akan hilang dari daftar aktif web.`,
+        [
+          [
+            { text: '✅ Ya, Hapus Dokumen', callback_data: `confirm_del:${data.docNumber}` },
+            { text: '❌ Batal', callback_data: 'cancel' },
+          ],
+        ]
+      );
+      return;
+    }
+
+    case 'record_payment': {
+      const matches = await db.findInvoicesForPayment({
+        docNumber: data.docNumber || undefined,
+        clientName: data.clientName || undefined,
+      });
+      if (matches.length === 0) {
+        await sendMessage(chatId, '⚠️ Tidak ada invoice belum bayar yang cocok. Cek nomor invoice atau nama klien dengan /unpaid.');
+        return;
+      }
+      if (matches.length > 1) {
+        const list = matches
+          .slice(0, 8)
+          .map((m, i) => `${i + 1}. <code>${esc(m.docNumber)}</code> - ${esc(m.clientName)} (${fmtRp(m.grandTotal)})`)
+          .join('\n');
+        await sendMessage(chatId, `🔎 Ada ${matches.length} invoice yang cocok. Sebutkan nomor invoice yang dimaksud:\n\n${list}`);
+        return;
+      }
+      const inv = matches[0];
+      const pending = { ...data, invoiceId: inv.id, docNumber: inv.docNumber, clientName: inv.clientName, grandTotal: inv.grandTotal };
+      const settled = data.amountPaid + (data.pph23Withheld || 0);
+      const lines = [
+        `💵 <b>Catat Pembayaran Invoice</b>`,
+        `Invoice: <code>${esc(inv.docNumber)}</code>`,
+        `Klien: ${esc(inv.clientName)}`,
+        `Total tagihan: ${fmtRp(inv.grandTotal)}`,
+        `Diterima: <b>${fmtRp(data.amountPaid)}</b>`,
+        data.pph23Withheld ? `PPh 23 dipotong: ${fmtRp(data.pph23Withheld)}${data.bupotNumber ? ` (Bupot ${esc(data.bupotNumber)})` : ''}` : '',
+        data.paymentMethod ? `Metode: ${esc(data.paymentMethod)}` : '',
+        `Tanggal: ${data.paymentDate || 'hari ini'}`,
+        settled >= inv.grandTotal - 1
+          ? '✅ Status invoice menjadi <b>Sudah Dibayar</b>.'
+          : `⚠️ Pembayaran sebagian, sisa ${fmtRp(inv.grandTotal - settled)}. Kas tercatat, status invoice tetap Belum Dibayar.`,
+      ].filter(Boolean);
+      await askConfirmation(db, chatId, user, intent, pending, lines.join('\n'));
+      return;
+    }
+
+    case 'record_cash_tx': {
+      const lines = [
+        `🏦 <b>Catat Transaksi Kas & Bank</b>`,
+        `Jenis: <b>${data.txType === 'income' ? 'Uang Masuk' : 'Uang Keluar'}</b>`,
+        `Nominal: <b>${fmtRp(data.amount)}</b>`,
+        `Keterangan: ${esc(data.description)}`,
+        data.categoryAccountCode ? `Akun: <code>${esc(data.categoryAccountCode)}</code>` : `Akun: otomatis (${data.txType === 'income' ? '4-1001' : '5-1001'})`,
+        data.fiscalTag ? `Tag fiskal: ${esc(String(data.fiscalTag).toUpperCase())}` : '',
+        `Tanggal: ${data.txDate || 'hari ini'}`,
+      ].filter(Boolean);
+      await askConfirmation(db, chatId, user, intent, data, lines.join('\n'));
+      return;
+    }
+
+    case 'create_fixed_asset': {
+      const lines = [
+        `🏗️ <b>Tambah Aset Tetap</b>`,
+        `Nama: ${esc(data.assetName)}`,
+        `Tanggal perolehan: ${data.acquisitionDate || 'hari ini'}`,
+        `Harga perolehan: <b>${fmtRp(data.acquisitionCost)}</b>`,
+        `Masa manfaat: ${data.commercialLifeYears} tahun`,
+        `Kelompok fiskal: ${FISCAL_GROUP_LABEL[data.fiscalGroup] || esc(data.fiscalGroup)}`,
+      ];
+      await askConfirmation(db, chatId, user, intent, data, lines.join('\n'));
+      return;
+    }
+
+    case 'create_client': {
+      const lines = [
+        `🏢 <b>Tambah Master Klien</b>`,
+        `Perusahaan: <b>${esc(data.companyName)}</b>`,
+        data.npwp ? `NPWP: ${esc(data.npwp)}` : '',
+        data.address ? `Alamat: ${esc(data.address)}` : '',
+        data.email ? `Email: ${esc(data.email)}` : '',
+        data.phoneWa ? `WhatsApp: ${esc(data.phoneWa)}` : '',
+        data.picName ? `PIC: ${esc(data.picName)}` : '',
+      ].filter(Boolean);
+      await askConfirmation(db, chatId, user, intent, data, lines.join('\n'));
+      return;
+    }
+
+    case 'create_product': {
+      const lines = [
+        `📦 <b>Tambah Master Barang</b>`,
+        `Nama: <b>${esc(data.name)}</b>`,
+        `Satuan: ${esc(data.unit)}`,
+        `Harga beli: ${fmtRp(data.buyPrice)}`,
+        `Harga jual: <b>${fmtRp(data.sellPrice)}</b>`,
+        `Stok awal: ${data.stockQty}`,
+      ];
+      await askConfirmation(db, chatId, user, intent, data, lines.join('\n'));
+      return;
+    }
+  }
+}
+
+async function askConfirmation(
+  db: BotDbAdapter,
+  chatId: number,
+  user: BotDbUser,
+  intent: AiIntent,
+  data: Record<string, any>,
+  summary: string
+) {
+  await db.upsertSession(chatId, user.id, 'ai_pending', 'await_confirm', { intent, data });
+  await sendMessage(chatId, `${summary}\n\n<i>Periksa data di atas sebelum disimpan.</i>`, [
+    [
+      { text: '✅ Konfirmasi & Simpan ke Web', callback_data: 'ai_confirm' },
+      { text: '❌ Batal', callback_data: 'cancel' },
+    ],
+  ]);
+}
+
+async function executePending(
+  db: BotDbAdapter,
+  user: BotDbUser,
+  intent: AiIntent,
+  d: Record<string, any>
+): Promise<string> {
+  const isFinance = FINANCE_INTENTS.has(intent);
+  if (isFinance && user.role === 'staff') {
+    return '⛔ Tidak memiliki izin untuk menyimpan transaksi keuangan.';
+  }
+
+  try {
+    switch (intent) {
+      case 'record_payment': {
+        const r = await db.recordPayment({
+          invoiceId: d.invoiceId,
+          amountPaid: d.amountPaid,
+          paymentDate: d.paymentDate,
+          paymentMethod: d.paymentMethod,
+          pph23Withheld: d.pph23Withheld,
+          bupotNumber: d.bupotNumber,
+        });
+        return r.markedPaid
+          ? `✅ Pembayaran <b>${fmtRp(d.amountPaid)}</b> untuk <code>${esc(r.docNumber)}</code> tersimpan. Invoice kini <b>Sudah Dibayar</b> dan jurnal kas tercatat di Web.`
+          : `✅ Pembayaran sebagian <b>${fmtRp(d.amountPaid)}</b> untuk <code>${esc(r.docNumber)}</code> tercatat di jurnal kas. Sisa tagihan ${fmtRp(r.remaining)}.`;
+      }
+      case 'record_cash_tx': {
+        const r = await db.recordCashTx({
+          txType: d.txType,
+          amount: d.amount,
+          description: d.description,
+          categoryAccountCode: d.categoryAccountCode,
+          txDate: d.txDate,
+          fiscalTag: d.fiscalTag,
+        });
+        return `✅ Transaksi ${d.txType === 'income' ? 'masuk' : 'keluar'} <b>${fmtRp(d.amount)}</b> tercatat di Kas & Bank (akun <code>${r.accountCode}</code>).`;
+      }
+      case 'create_fixed_asset': {
+        const r = await db.createFixedAsset({
+          assetName: d.assetName,
+          acquisitionDate: d.acquisitionDate,
+          acquisitionCost: d.acquisitionCost,
+          commercialLifeYears: d.commercialLifeYears,
+          fiscalGroup: d.fiscalGroup,
+        });
+        return `✅ Aset tetap <b>${esc(d.assetName)}</b> tersimpan dengan kode <code>${r.assetCode}</code>.`;
+      }
+      case 'create_client':
+        await db.createClient({
+          companyName: d.companyName,
+          npwp: d.npwp,
+          address: d.address,
+          email: d.email,
+          phoneWa: d.phoneWa,
+          picName: d.picName,
+        });
+        return `✅ Klien <b>${esc(d.companyName)}</b> ditambahkan ke master klien.`;
+      case 'create_product':
+        await db.createProduct({
+          name: d.name,
+          unit: d.unit,
+          buyPrice: d.buyPrice,
+          sellPrice: d.sellPrice,
+          stockQty: d.stockQty,
+        });
+        return `✅ Barang <b>${esc(d.name)}</b> ditambahkan ke master barang.`;
+      default:
+        return '⚠️ Jenis data tidak dikenali.';
+    }
+  } catch (err: any) {
+    console.error('Eksekusi intent AI gagal:', err);
+    return `⚠️ Data gagal disimpan: ${esc(err?.message || 'kesalahan tidak diketahui')}`;
+  }
+}
+
 async function showMainMenu(chatId: number, fullName: string) {
   await sendMessage(
     chatId,
-    `👋 Halo <b>${fullName}</b> - Menu Transaksi <b>LontarERP</b>:\n\nTip: ketik <code>/unpaid [No. Invoice / Nama PT]</code> untuk cek tagihan belum bayar secara spesifik.`,
+    `👋 Halo <b>${esc(fullName)}</b> - Menu Transaksi <b>LontarERP</b>:\n\nKetik perintah bebas, contoh:\n• <i>invoice PT Maju 10 kertas A4 @55000</i>\n• <i>PT Maju bayar lunas INV/LPJ/XI/0001</i>\n• <i>catat beli ATK 250rb</i>\n\nPerintah: <code>/unpaid [No. Invoice / Nama PT]</code>, <code>/model</code>`,
     [
       [
         { text: '➕ Buat Invoice', callback_data: 'create:invoice' },
@@ -316,7 +747,7 @@ async function handleUnpaidQuery(db: BotDbAdapter, chatId: number, keyword?: str
     await sendMessage(
       chatId,
       keyword
-        ? `✅ Tidak ada invoice belum terbayar yang cocok dengan pencarian <code>${keyword}</code>.`
+        ? `✅ Tidak ada invoice belum terbayar yang cocok dengan pencarian <code>${esc(keyword)}</code>.`
         : '✅ Semua invoice sudah lunas!'
     );
     return;
@@ -325,11 +756,11 @@ async function handleUnpaidQuery(db: BotDbAdapter, chatId: number, keyword?: str
   const totalOutstanding = rows.reduce((sum, r) => sum + Number(r.outstanding_amount || 0), 0);
   const lines = rows.slice(0, 20).map(
     (r, i) =>
-      `${i + 1}. <code>${r.doc_number}</code> - <b>${r.client_name}</b>\n    Sisa: <b>${fmtRp(r.outstanding_amount)}</b> (${r.doc_date})`
+      `${i + 1}. <code>${esc(r.doc_number)}</code> - <b>${esc(r.client_name)}</b>\n    Sisa: <b>${fmtRp(r.outstanding_amount)}</b> (${r.doc_date})`
   );
 
   const header = keyword
-    ? `💰 <b>Invoice Belum Terbayar (Filter: ${keyword})</b>`
+    ? `💰 <b>Invoice Belum Terbayar (Filter: ${esc(keyword)})</b>`
     : '💰 <b>Daftar Seluruh Invoice Belum Terbayar</b>';
 
   await sendMessage(
@@ -343,6 +774,11 @@ export async function GET(): Promise<Response> {
     ok: true,
     service: 'telegram-webhook',
     configured: Boolean((process.env.TELEGRAM_BOT_TOKEN || '').trim()),
+    aiKeysConfigured: [
+      process.env.GEMINI_API_KEY_1,
+      process.env.GEMINI_API_KEY_2,
+      process.env.GEMINI_API_KEY,
+    ].filter(Boolean).length,
   });
 }
 
