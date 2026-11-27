@@ -29,10 +29,38 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       if (!chatId) return Response.json({ ok: true });
 
       const rawText: string = (message?.text || '').trim();
+      const firstToken = rawText.split(/\s+/)[0]?.toLowerCase() || '';
+      const normalizedCommand = firstToken.split('@')[0];
 
-      // Izinkan Owner mendaftarkan Chat ID miliknya secara instan melalui PIN Otorisasi (/claim 369369)
-      if (rawText.startsWith('/claim ')) {
-        const suppliedPin = rawText.replace('/claim', '').trim();
+      // 1. Proses /start SEBELUM pengecekan whitelist Chat ID agar pengguna langsung mendapatkan Chat ID
+      if (normalizedCommand === '/start') {
+        const existingUser = await db.findUserByChatId(chatId);
+        if (existingUser) {
+          await db.upsertSession(chatId, existingUser.id, 'idle', 'start', {});
+          await sendMessage(
+            chatId,
+            `👋 Halo <b>${existingUser.fullName}</b>!\nChat ID Anda: <code>${chatId}</code> (Peran: <b>${existingUser.role.toUpperCase()}</b>).`
+          );
+          await showMainMenu(chatId, existingUser.fullName);
+        } else {
+          await sendMessage(
+            chatId,
+            `👋 Selamat datang di <b>ERP LPJ Bot (@doklpj_bot)</b>!\n\n🆔 Chat ID Telegram Anda:\n<code>${chatId}</code>\n\nAkun ini belum terhubung ke LontarERP:\n• <b>Owner:</b> ketik <code>/claim [PIN_OWNER]</code> untuk aktivasi langsung.\n• <b>Finance / Staff:</b> berikan Chat ID di atas ke Owner untuk didaftarkan di menu <b>Pengaturan Pengguna (/pengaturan-pengguna)</b>.`
+          );
+        }
+        return Response.json({ ok: true });
+      }
+
+      // 2. Proses /claim <PIN> SEBELUM pengecekan whitelist Chat ID
+      if (normalizedCommand === '/claim') {
+        const suppliedPin = rawText.slice(firstToken.length).trim();
+        if (!suppliedPin) {
+          await sendMessage(
+            chatId,
+            `ℹ️ Sertakan PIN Otorisasi Owner.\nContoh: <code>/claim 369369</code>\n\nChat ID Anda: <code>${chatId}</code>`
+          );
+          return Response.json({ ok: true });
+        }
         const senderName =
           [message?.from?.first_name, message?.from?.last_name].filter(Boolean).join(' ') ||
           message?.from?.username ||
@@ -50,7 +78,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         return Response.json({ ok: true });
       }
 
-      // Verifikasi Whitelist Chat ID & RBAC
+      // 3. Verifikasi Whitelist Chat ID & RBAC
       const user = await db.findUserByChatId(chatId);
       if (!user) {
         await sendMessage(
@@ -308,6 +336,14 @@ async function handleUnpaidQuery(db: BotDbAdapter, chatId: number, keyword?: str
     chatId,
     `${header}\n\n${lines.join('\n')}\n\n📊 <b>Total Piutang (${rows.length} invoice): ${fmtRp(totalOutstanding)}</b>`
   );
+}
+
+export async function GET(): Promise<Response> {
+  return Response.json({
+    ok: true,
+    service: 'telegram-webhook',
+    configured: Boolean((process.env.TELEGRAM_BOT_TOKEN || '').trim()),
+  });
 }
 
 export const POST = createTelegramWebhookHandler(supabaseBotDb);

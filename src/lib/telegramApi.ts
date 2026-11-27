@@ -3,16 +3,24 @@ export interface InlineButton {
   callback_data: string;
 }
 
-function getApiBase(): string {
-  const token = process.env.TELEGRAM_BOT_TOKEN || '';
+function getApiBase(): string | null {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (!token) {
+    console.error('Telegram API error: TELEGRAM_BOT_TOKEN belum dikonfigurasi di environment.');
+    return null;
+  }
   return `https://api.telegram.org/bot${token}`;
 }
 
 export function verifyWebhookSecret(headerSecret: string | null): boolean {
-  const expected = process.env.TELEGRAM_WEBHOOK_SECRET;
-  // Jika TELEGRAM_WEBHOOK_SECRET diset di environment, wajib cocok dengan header dari Telegram.
+  const expected = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+  // Jika TELEGRAM_WEBHOOK_SECRET kosong, lewati pengecekan secret.
   if (!expected) return true;
-  return headerSecret === expected;
+  const matched = headerSecret === expected;
+  if (!matched) {
+    console.error('Telegram webhook secret mismatch: header tidak cocok dengan TELEGRAM_WEBHOOK_SECRET.');
+  }
+  return matched;
 }
 
 export async function sendMessage(
@@ -20,6 +28,9 @@ export async function sendMessage(
   text: string,
   inlineKeyboard?: InlineButton[][]
 ): Promise<void> {
+  const base = getApiBase();
+  if (!base) return;
+
   const payload: Record<string, unknown> = {
     chat_id: chatId,
     text,
@@ -28,13 +39,18 @@ export async function sendMessage(
   if (inlineKeyboard) {
     payload.reply_markup = { inline_keyboard: inlineKeyboard };
   }
-  const res = await fetch(`${getApiBase()}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    console.error('Telegram sendMessage error:', await res.text());
+
+  try {
+    const res = await fetch(`${base}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      console.error(`Telegram sendMessage failed (${res.status}):`, await res.text());
+    }
+  } catch (err) {
+    console.error('Telegram sendMessage fetch error:', err);
   }
 }
 
@@ -45,6 +61,9 @@ export async function sendPreviewPng(
   caption: string,
   inlineKeyboard: InlineButton[][]
 ): Promise<void> {
+  const base = getApiBase();
+  if (!base) return;
+
   const form = new FormData();
   form.append('chat_id', String(chatId));
   form.append('caption', caption);
@@ -56,9 +75,13 @@ export async function sendPreviewPng(
   ) as ArrayBuffer;
   form.append('photo', new Blob([arrayBuffer], { type: 'image/png' }), filename);
 
-  const res = await fetch(`${getApiBase()}/sendPhoto`, { method: 'POST', body: form });
-  if (!res.ok) {
-    console.error('Telegram sendPhoto error:', await res.text());
+  try {
+    const res = await fetch(`${base}/sendPhoto`, { method: 'POST', body: form });
+    if (!res.ok) {
+      console.error(`Telegram sendPhoto failed (${res.status}):`, await res.text());
+    }
+  } catch (err) {
+    console.error('Telegram sendPhoto fetch error:', err);
   }
 }
 
@@ -68,6 +91,9 @@ export async function sendApprovedPdf(
   filename: string,
   caption: string
 ): Promise<void> {
+  const base = getApiBase();
+  if (!base) return;
+
   const form = new FormData();
   form.append('chat_id', String(chatId));
   form.append('caption', caption);
@@ -78,16 +104,30 @@ export async function sendApprovedPdf(
   ) as ArrayBuffer;
   form.append('document', new Blob([arrayBuffer], { type: 'application/pdf' }), filename);
 
-  const res = await fetch(`${getApiBase()}/sendDocument`, { method: 'POST', body: form });
-  if (!res.ok) {
-    console.error('Telegram sendDocument error:', await res.text());
+  try {
+    const res = await fetch(`${base}/sendDocument`, { method: 'POST', body: form });
+    if (!res.ok) {
+      console.error(`Telegram sendDocument failed (${res.status}):`, await res.text());
+    }
+  } catch (err) {
+    console.error('Telegram sendDocument fetch error:', err);
   }
 }
 
 export async function answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
-  await fetch(`${getApiBase()}/answerCallbackQuery`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ callback_query_id: callbackQueryId, text }),
-  });
+  const base = getApiBase();
+  if (!base) return;
+
+  try {
+    const res = await fetch(`${base}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callback_query_id: callbackQueryId, text }),
+    });
+    if (!res.ok) {
+      console.error(`Telegram answerCallbackQuery failed (${res.status}):`, await res.text());
+    }
+  } catch (err) {
+    console.error('Telegram answerCallbackQuery fetch error:', err);
+  }
 }

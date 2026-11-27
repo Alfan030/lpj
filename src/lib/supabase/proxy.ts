@@ -13,6 +13,17 @@ function copyCookiesAndCacheHeaders(source: NextResponse, target: NextResponse) 
 }
 
 export async function updateSession(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+
+  // Wajib kecualikan webhook Telegram & preview PNG dari pengecekan cookie/sesi login
+  if (
+    pathname === '/api/telegram' ||
+    pathname.startsWith('/api/telegram/') ||
+    pathname.startsWith('/api/documents/preview-png')
+  ) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
@@ -56,14 +67,14 @@ export async function updateSession(request: NextRequest) {
   );
   const isAuthenticated = hasSupabaseClaims || hasVerifiedPinSession;
 
-  const { pathname } = request.nextUrl;
   const isPublicRoute =
     pathname.startsWith('/login') ||
     pathname.startsWith('/auth') ||
+    pathname === '/api/telegram' ||
     pathname.startsWith('/api/telegram/') ||
     pathname.startsWith('/api/documents/preview-png');
 
-  if (!isAuthenticated && pathname.startsWith('/api/')) {
+  if (!isAuthenticated && pathname.startsWith('/api/') && !isPublicRoute) {
     return copyCookiesAndCacheHeaders(
       supabaseResponse,
       NextResponse.json({ error: 'Tidak terautentikasi.' }, { status: 401 })
