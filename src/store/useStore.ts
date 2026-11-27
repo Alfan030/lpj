@@ -754,7 +754,11 @@ export const useStore = create<StoreState>((set, get) => ({
         .order('id', { ascending: false });
 
       if (error) throw error;
-      set({ documents: data || [], documentsError: null });
+      // Hanya tampilkan dokumen yang telah disetujui (approved) dan belum di-soft-delete
+      const activeApprovedDocs = (data || []).filter(
+        (d: any) => (d.approval_status ?? 'approved') === 'approved' && !d.deleted_at
+      );
+      set({ documents: activeApprovedDocs, documentsError: null });
     } catch (err: any) {
       console.error('Gagal mengambil data dokumen:', err);
       set({ documentsError: err?.message || 'Gagal memuat daftar dokumen dari server.' });
@@ -905,12 +909,29 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   deleteDocument: async (id) => {
-    const { error } = await supabase
+    const targetDoc = get().documents.find((d) => d.id === id);
+    const nowIso = new Date().toISOString();
+
+    const { error: softError } = await supabase
       .from('documents')
-      .delete()
+      .update({ deleted_at: nowIso })
       .eq('id', id);
 
-    if (error) throw error;
+    if (softError) {
+      const { error } = await supabase
+        .from('documents')
+        .delete()
+        .eq('id', id);
+      if (error) throw error;
+    }
+
+    if (targetDoc?.nomor_internal) {
+      await supabase
+        .from('transaction_documents')
+        .update({ deleted_at: nowIso })
+        .eq('doc_number', targetDoc.nomor_internal)
+        .then(() => {}, () => {});
+    }
 
     set((state) => ({
       documents: state.documents.filter((doc) => doc.id !== id),

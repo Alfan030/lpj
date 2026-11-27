@@ -59,7 +59,9 @@ export async function updateSession(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const isPublicRoute =
     pathname.startsWith('/login') ||
-    pathname.startsWith('/auth');
+    pathname.startsWith('/auth') ||
+    pathname.startsWith('/api/telegram/') ||
+    pathname.startsWith('/api/documents/preview-png');
 
   if (!isAuthenticated && pathname.startsWith('/api/')) {
     return copyCookiesAndCacheHeaders(

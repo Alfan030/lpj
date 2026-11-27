@@ -15,13 +15,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Loader2, UserCog, AlertCircle, RefreshCw, UserPlus } from 'lucide-react';
+import { Loader2, UserCog, AlertCircle, RefreshCw, UserPlus, Check, Send } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 interface UserData {
   id: string;
   email: string;
   full_name?: string;
+  telegram_chat_id?: number | string | null;
   created_at: string;
   role: 'owner' | 'admin' | 'finance' | 'staff';
 }
@@ -33,15 +34,18 @@ export default function PengaturanPenggunaPage() {
   const [error, setError] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const [chatIdDrafts, setChatIdDrafts] = useState<Record<string, string>>({});
+  const [savingChatIdFor, setSavingChatIdFor] = useState<string | null>(null);
   const [inviteForm, setInviteForm] = useState({
     fullName: '',
     email: '',
     role: 'finance' as 'owner' | 'finance' | 'staff',
-    password: '',
+    telegramChatId: '',
   });
   const router = useRouter();
 
-  const isOwner = currentUserRole === 'admin' || currentUserRole === 'owner' || authUser?.role === 'owner';
+  const isOwner =
+    currentUserRole === 'admin' || currentUserRole === 'owner' || authUser?.role === 'owner';
 
   useEffect(() => {
     if (!authLoading && !isOwner) {
@@ -65,15 +69,20 @@ export default function PengaturanPenggunaPage() {
         .order('created_at', { ascending: false });
 
       if (!profileErr && profileRows && profileRows.length > 0) {
-        setUsers(
-          profileRows.map((p: any) => ({
-            id: p.id,
-            email: p.email,
-            full_name: p.full_name,
-            created_at: p.created_at,
-            role: p.role || 'staff',
-          }))
-        );
+        const mapped = profileRows.map((p: any) => ({
+          id: p.id,
+          email: p.email,
+          full_name: p.full_name,
+          telegram_chat_id: p.telegram_chat_id ?? '',
+          created_at: p.created_at,
+          role: p.role || 'staff',
+        }));
+        setUsers(mapped);
+        const drafts: Record<string, string> = {};
+        mapped.forEach((m) => {
+          drafts[m.id] = m.telegram_chat_id ? String(m.telegram_chat_id) : '';
+        });
+        setChatIdDrafts(drafts);
         setLoading(false);
         return;
       }
@@ -82,7 +91,7 @@ export default function PengaturanPenggunaPage() {
         data: { session },
       } = await supabase.auth.getSession();
       const res = await getUsersList(session?.access_token);
-      if (res.success && res.users) {
+      if (res.success && res.users && res.users.length > 0) {
         setUsers(res.users);
       } else {
         setUsers([
@@ -90,6 +99,7 @@ export default function PengaturanPenggunaPage() {
             id: authUser?.id || 'owner-1',
             email: authUser?.email || 'owner@lpj.co.id',
             full_name: authUser?.fullName || 'M. Soleh (Owner)',
+            telegram_chat_id: '',
             created_at: new Date().toISOString(),
             role: 'owner',
           },
@@ -102,14 +112,14 @@ export default function PengaturanPenggunaPage() {
     }
   };
 
-  const handleRoleChange = async (userId: string, newRole: 'owner' | 'admin' | 'finance' | 'staff') => {
+  const handleRoleChange = async (
+    userId: string,
+    newRole: 'owner' | 'admin' | 'finance' | 'staff'
+  ) => {
     const loadingToast = toast.loading('Memperbarui peran akses...');
     try {
       const dbRole = newRole === 'admin' ? 'owner' : newRole;
-      await supabase
-        .from('user_profiles')
-        .update({ role: dbRole })
-        .eq('id', userId);
+      await supabase.from('user_profiles').update({ role: dbRole }).eq('id', userId);
 
       const {
         data: { session },
@@ -127,10 +137,61 @@ export default function PengaturanPenggunaPage() {
     }
   };
 
+  const handleSaveTelegramChatId = async (userRow: UserData) => {
+    const rawVal = (chatIdDrafts[userRow.id] || '').trim();
+    const numericChatId = rawVal ? Number(rawVal) : null;
+    if (rawVal && (!Number.isInteger(numericChatId) || Number.isNaN(numericChatId))) {
+      toast.error('Telegram Chat ID harus berupa angka (contoh: 123456789).');
+      return;
+    }
+
+    setSavingChatIdFor(userRow.id);
+    try {
+      const profileId = userRow.id.length === 36 ? userRow.id : crypto.randomUUID();
+      const { error: upErr } = await supabase.from('user_profiles').upsert(
+        [
+          {
+            id: profileId,
+            email: userRow.email,
+            full_name: userRow.full_name || userRow.email.split('@')[0],
+            role: userRow.role === 'admin' ? 'owner' : userRow.role,
+            is_active: true,
+            telegram_chat_id: numericChatId,
+          },
+        ],
+        { onConflict: 'email' }
+      );
+
+      if (upErr) throw upErr;
+
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === userRow.id ? { ...u, id: profileId, telegram_chat_id: numericChatId } : u
+        )
+      );
+      toast.success(
+        numericChatId
+          ? `Telegram Chat ID ${numericChatId} berhasil didaftarkan ke whitelist Bot @doklpj_bot.`
+          : 'Telegram Chat ID pengguna telah dihapus.'
+      );
+    } catch (err: any) {
+      toast.error('Gagal menyimpan Telegram Chat ID: ' + (err?.message || 'Pastikan migrasi SQL 002 telah dijalankan.'));
+    } finally {
+      setSavingChatIdFor(null);
+    }
+  };
+
   const handleInviteUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteForm.fullName.trim() || !inviteForm.email.trim()) {
       toast.error('Nama lengkap dan email/username wajib diisi.');
+      return;
+    }
+
+    const rawChat = inviteForm.telegramChatId.trim();
+    const parsedChatId = rawChat ? Number(rawChat) : null;
+    if (rawChat && (!Number.isInteger(parsedChatId) || Number.isNaN(parsedChatId))) {
+      toast.error('Telegram Chat ID harus berupa angka.');
       return;
     }
 
@@ -148,6 +209,7 @@ export default function PengaturanPenggunaPage() {
           full_name: inviteForm.fullName.trim(),
           role: inviteForm.role,
           is_active: true,
+          telegram_chat_id: parsedChatId,
         },
       ]);
 
@@ -155,17 +217,25 @@ export default function PengaturanPenggunaPage() {
         id: newId,
         email: normalizedEmail,
         full_name: inviteForm.fullName.trim(),
+        telegram_chat_id: parsedChatId,
         created_at: new Date().toISOString(),
         role: inviteForm.role,
       };
 
       setUsers((prev) => [newUserRow, ...prev]);
+      setChatIdDrafts((prev) => ({
+        ...prev,
+        [newId]: parsedChatId ? String(parsedChatId) : '',
+      }));
+
       if (insertErr) {
         toast.success(`Pengguna ${inviteForm.fullName} ditambahkan ke daftar akses.`);
       } else {
-        toast.success(`Undangan dan hak akses ${inviteForm.fullName} (${inviteForm.role}) berhasil disimpan.`);
+        toast.success(
+          `Undangan dan hak akses ${inviteForm.fullName} (${inviteForm.role}) berhasil disimpan.`
+        );
       }
-      setInviteForm({ fullName: '', email: '', role: 'finance', password: '' });
+      setInviteForm({ fullName: '', email: '', role: 'finance', telegramChatId: '' });
       setInviteOpen(false);
     } catch (err: any) {
       toast.error('Gagal mengundang pengguna: ' + err.message);
@@ -184,14 +254,14 @@ export default function PengaturanPenggunaPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-[1200px] mx-auto pb-8">
+    <div className="space-y-6 max-w-[1280px] mx-auto pb-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-foreground tracking-tight">
-            Kelola Akun Pengguna (RBAC)
+            Kelola Akun Pengguna &amp; Whitelist Bot Telegram
           </h1>
           <p className="text-muted-foreground mt-1 text-sm">
-            Atur peran akses karyawan terdaftar antara Owner, Staff Finance, dan Staff Operasional.
+            Atur peran RBAC karyawan serta daftarkan <strong>Telegram Chat ID</strong> untuk akses Bot Telegram LontarERP (<code className="font-mono">@doklpj_bot</code>).
           </p>
         </div>
 
@@ -239,7 +309,10 @@ export default function PengaturanPenggunaPage() {
                   id="invite-role"
                   value={inviteForm.role}
                   onChange={(e) =>
-                    setInviteForm({ ...inviteForm, role: e.target.value as 'owner' | 'finance' | 'staff' })
+                    setInviteForm({
+                      ...inviteForm,
+                      role: e.target.value as 'owner' | 'finance' | 'staff',
+                    })
                   }
                   className="flex min-h-11 sm:min-h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40"
                 >
@@ -247,6 +320,19 @@ export default function PengaturanPenggunaPage() {
                   <option value="staff">Staff (Operasional &amp; Surat Jalan)</option>
                   <option value="owner">Owner / Super Admin</option>
                 </select>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="invite-tg-id" className="block text-sm font-medium text-foreground">
+                  Telegram Chat ID (Opsional - Whitelist Bot)
+                </label>
+                <Input
+                  id="invite-tg-id"
+                  inputMode="numeric"
+                  value={inviteForm.telegramChatId}
+                  onChange={(e) => setInviteForm({ ...inviteForm, telegramChatId: e.target.value })}
+                  placeholder="Misal: 123456789 (cek via @userinfobot)"
+                  className="font-mono"
+                />
               </div>
               <div className="pt-2 flex justify-end gap-2">
                 <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
@@ -281,14 +367,24 @@ export default function PengaturanPenggunaPage() {
       )}
 
       <section className="rounded-xl border border-border bg-card text-card-foreground shadow-xs overflow-hidden">
-        <div className="p-5 sm:p-6 border-b border-border flex items-center gap-2.5">
-          <UserCog className="w-5 h-5 text-primary" aria-hidden="true" />
-          <div>
-            <h2 className="text-lg font-bold text-foreground">Daftar Pengguna Sistem</h2>
-            <p className="text-xs text-muted-foreground">
-              Seluruh akun kerja yang terdaftar pada ERP PT Lontar Pratama Jaya.
-            </p>
+        <div className="p-5 sm:p-6 border-b border-border flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <UserCog className="w-5 h-5 text-primary" aria-hidden="true" />
+            <div>
+              <h2 className="text-lg font-bold text-foreground">Daftar Pengguna &amp; Telegram Chat ID</h2>
+              <p className="text-xs text-muted-foreground">
+                Hanya Chat ID yang terdaftar di tabel ini yang diizinkan membuat, melihat piutang, atau menghapus dokumen via Bot Telegram.
+              </p>
+            </div>
           </div>
+          <a
+            href="https://t.me/doklpj_bot"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 hover:bg-muted px-3 py-1.5 text-xs font-semibold text-foreground"
+          >
+            <Send className="w-3.5 h-3.5 text-primary" aria-hidden="true" /> Buka @doklpj_bot
+          </a>
         </div>
 
         {loading ? (
@@ -302,14 +398,15 @@ export default function PengaturanPenggunaPage() {
               <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead>Identitas Akun</TableHead>
+                  <TableHead>Telegram Chat ID (Whitelist Bot)</TableHead>
                   <TableHead>Tanggal Terdaftar</TableHead>
-                  <TableHead className="w-[220px]">Hak Akses (RBAC)</TableHead>
+                  <TableHead className="w-[210px]">Hak Akses (RBAC)</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {users.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={3} className="text-center py-12 text-muted-foreground">
+                    <TableCell colSpan={4} className="text-center py-12 text-muted-foreground">
                       Belum ada pengguna terdaftar. Gunakan tombol Tambah / Undang Pengguna di atas.
                     </TableCell>
                   </TableRow>
@@ -318,6 +415,12 @@ export default function PengaturanPenggunaPage() {
                     const isInternalUsername = /@lpj\.(internal|co\.id)$/i.test(u.email);
                     const cleanName = u.full_name || u.email.replace(/@lpj\.(internal|co\.id)$/i, '');
                     const normalizedRole = u.role === 'admin' ? 'owner' : u.role;
+                    const draftChatValue =
+                      chatIdDrafts[u.id] !== undefined
+                        ? chatIdDrafts[u.id]
+                        : u.telegram_chat_id
+                        ? String(u.telegram_chat_id)
+                        : '';
                     return (
                       <TableRow key={u.id}>
                         <TableCell className="font-medium text-foreground">
@@ -333,7 +436,36 @@ export default function PengaturanPenggunaPage() {
                             <span className="text-xs text-muted-foreground font-mono">{u.email}</span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-muted-foreground">
+                        <TableCell>
+                          <div className="flex items-center gap-1.5 max-w-[240px]">
+                            <Input
+                              aria-label={`Telegram Chat ID untuk ${cleanName}`}
+                              inputMode="numeric"
+                              placeholder="Chat ID (mis. 123456789)"
+                              value={draftChatValue}
+                              onChange={(e) =>
+                                setChatIdDrafts((prev) => ({ ...prev, [u.id]: e.target.value }))
+                              }
+                              className="font-mono text-xs h-9"
+                            />
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="outline"
+                              title="Simpan Telegram Chat ID"
+                              aria-label={`Simpan Telegram Chat ID untuk ${cleanName}`}
+                              disabled={savingChatIdFor === u.id}
+                              onClick={() => handleSaveTelegramChatId(u)}
+                            >
+                              {savingChatIdFor === u.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                              )}
+                            </Button>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-muted-foreground whitespace-nowrap">
                           {new Date(u.created_at).toLocaleDateString('id-ID', {
                             day: 'numeric',
                             month: 'long',
@@ -349,7 +481,7 @@ export default function PengaturanPenggunaPage() {
                           >
                             <SelectTrigger
                               aria-label={`Hak akses untuk ${cleanName}`}
-                              className="w-[190px]"
+                              className="w-[185px]"
                             >
                               <SelectValue />
                             </SelectTrigger>
