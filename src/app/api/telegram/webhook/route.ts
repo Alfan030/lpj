@@ -7,16 +7,15 @@ import {
   verifyWebhookSecret,
   type InlineButton,
 } from '@/lib/telegramApi';
-import {
-  generateApprovedPdfBytes,
-  renderPreviewJpgBytes,
-} from '@/lib/documentRenderer';
+import type { RenderDocPayload } from '@/lib/documentRenderer';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { supabaseBotDb, type BotDbAdapter, type BotDbUser } from '@/lib/telegramBotDb';
 import { parseUserIntent, AiNotConfiguredError, type AiIntent, type ChatTurn } from '@/lib/telegramAiParser';
 import { AI_MODELS, DEFAULT_AI_MODEL, aiModelLabel, isValidAiModel } from '@/lib/aiModels';
 import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const fmtRp = (n: number) => `Rp${Math.round(n).toLocaleString('id-ID')}`;
@@ -42,20 +41,20 @@ const FISCAL_GROUP_LABEL: Record<string, string> = {
 
 export function createTelegramWebhookHandler(db: BotDbAdapter) {
   return async function POST(req: Request): Promise<Response> {
-    if (!verifyWebhookSecret(req.headers.get('x-telegram-bot-api-secret-token'))) {
-      return new Response('Unauthorized', { status: 401 });
-    }
-
-    let errorChatId: number | undefined;
+    let chatId: number | undefined;
 
     try {
+      if (!verifyWebhookSecret(req.headers.get('x-telegram-bot-api-secret-token'))) {
+        return new Response('Unauthorized', { status: 401 });
+      }
+
+      const requestOrigin = new URL(req.url).origin;
       const update = await req.json();
       const message = update.message;
       const callback = update.callback_query;
 
-      const chatId: number | undefined = message?.chat?.id ?? callback?.message?.chat?.id;
-      if (!chatId) return Response.json({ ok: true });
-      errorChatId = chatId;
+      chatId = message?.chat?.id ?? callback?.message?.chat?.id;
+      if (!chatId) return Response.json({ ok: true }, { status: 200 });
 
       const rawText: string = (message?.text || '').trim();
       const firstToken = rawText.split(/\s+/)[0]?.toLowerCase() || '';
@@ -282,6 +281,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForPdf.docNumber)}</code>\nKlien: ${esc(docForPdf.clientName)}\nTotal: <b>${fmtRp(docForPdf.grandTotal)}</b>`;
 
           try {
+            const { generateApprovedPdfBytes } = await import('@/lib/documentRenderer');
             const pdfBytes = await generateApprovedPdfBytes(docForPdf);
             await db.attachApprovedPdfUrl(draftId, pdfBytes);
             await db.upsertSession(chatId, user.id, 'idle', 'start', {});
@@ -392,8 +392,8 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         (flow === 'add_user' && step === 'await_identity');
 
       if (!wizardActive) {
-        await handleAiMessage(db, chatId, user, rawText, session);
-        return Response.json({ ok: true });
+        await handleAiMessage(db, chatId, user, rawText, session, requestOrigin);
+        return Response.json({ ok: true }, { status: 200 });
       }
 
       if (flow === 'add_user' && step === 'await_identity') {
@@ -480,21 +480,27 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             clientName: payload.clientName,
             items,
             calc,
+            requestOrigin,
           });
-          return Response.json({ ok: true });
+          return Response.json({ ok: true }, { status: 200 });
         }
       }
 
-      return Response.json({ ok: true });
+      return Response.json({ ok: true }, { status: 200 });
     } catch (err: any) {
-      console.error('Telegram Webhook Error:', err);
-      if (errorChatId) {
-        await sendMessage(
-          errorChatId,
-          `⚠️ Terjadi kendala saat memproses permintaan: ${esc(err?.message || 'kesalahan tidak diketahui')}\nKetik /menu untuk memulai ulang.`
-        );
+      console.error('[TG_WEBHOOK_ERR]', err);
+      if (chatId) {
+        try {
+          const shortErr = String(err?.message || err || 'kesalahan tidak diketahui').slice(0, 350);
+          await sendMessage(
+            chatId,
+            `⚠️ Terjadi kendala pada server: <code>${esc(shortErr)}</code>\nKetik /menu untuk memulai ulang.`
+          );
+        } catch (sendErr) {
+          console.error('[TG_WEBHOOK_SEND_ERR]', sendErr);
+        }
       }
-      return Response.json({ ok: true });
+      return Response.json({ ok: true }, { status: 200 });
     }
   };
 }
@@ -505,11 +511,50 @@ interface DraftInput {
   items: { description: string; qty: number; unitPrice: number }[];
   calc: ReturnType<typeof calculateInvoice>;
   extraLines?: string[];
+  requestOrigin?: string;
+}
+
+async function buildPreviewImageWithFallback(
+  doc: RenderDocPayload,
+  requestOrigin?: string
+): Promise<{ bytes: Uint8Array; mime: 'image/jpeg' | 'image/png'; ext: 'jpg' | 'png' }> {
+  const baseUrl = (process.env.APP_BASE_URL || requestOrigin || '').replace(/\/+$/, '');
+  if (baseUrl) {
+    try {
+      const secret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (secret) headers['x-internal-preview-secret'] = secret;
+
+      const res = await fetch(`${baseUrl}/api/documents/preview-jpg`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(doc),
+      });
+      if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.byteLength > 0) {
+          const isJpg = contentType.includes('jpeg') || contentType.includes('jpg');
+          return {
+            bytes,
+            mime: isJpg ? 'image/jpeg' : 'image/png',
+            ext: isJpg ? 'jpg' : 'png',
+          };
+        }
+      }
+    } catch (err) {
+      console.error('[TG_PREVIEW_FETCH_FALLBACK] Gagal panggil /api/documents/preview-jpg, fallback ke PNG langsung:', err);
+    }
+  }
+
+  const { renderPreviewPngBytes } = await import('@/lib/documentRenderer');
+  const pngBytes = await renderPreviewPngBytes(doc);
+  return { bytes: pngBytes, mime: 'image/png', ext: 'png' };
 }
 
 /**
- * Simpan draft, kirim Preview PNG, dan jatuh ke ringkasan teks lengkap bila PNG gagal dirender
- * atau gagal terkirim, sehingga tombol Approve selalu sampai ke pengguna.
+ * Simpan draft, kirim Preview JPG (fallback otomatis ke PNG, lalu ringkasan teks lengkap bila gagal),
+ * sehingga tombol Approve selalu sampai ke pengguna tanpa ketergantungan langsung pada sharp.
  */
 async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUser, input: DraftInput) {
   const draft = await db.createDraftDocument({
@@ -544,17 +589,17 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
 
   let photoSent = false;
   try {
-    const previewBytes = await renderPreviewJpgBytes(doc);
+    const preview = await buildPreviewImageWithFallback(doc, input.requestOrigin);
     photoSent = await sendPreviewImage(
       chatId,
-      previewBytes,
-      `PREVIEW_${draft.docNumber.replace(/\//g, '-')}.jpg`,
-      'image/jpeg',
+      preview.bytes,
+      `PREVIEW_${draft.docNumber.replace(/\//g, '-')}.${preview.ext}`,
+      preview.mime,
       caption,
       buttons
     );
   } catch (err) {
-    console.error('Preview JPG gagal dirender:', err);
+    console.error('[TG_PREVIEW_ERR] Preview gambar gagal dirender:', err);
   }
 
   if (photoSent) {
@@ -595,7 +640,8 @@ async function handleAiMessage(
   chatId: number,
   user: BotDbUser,
   text: string,
-  session: { draft_payload?: any } | null
+  session: { draft_payload?: any } | null,
+  requestOrigin?: string
 ) {
   const model = (await db.getAiModel()) || DEFAULT_AI_MODEL;
   const history = getValidHistory(session);
@@ -664,6 +710,7 @@ async function handleAiMessage(
         items: data.items.map((i: any) => ({ description: i.description, qty: i.qty, unitPrice: i.unitPrice })),
         calc,
         extraLines,
+        requestOrigin,
       });
       return;
     }
