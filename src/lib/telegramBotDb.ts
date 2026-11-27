@@ -4,6 +4,7 @@ import { DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { terbilangRupiah } from '@/lib/terbilang';
 import type { RenderDocPayload } from '@/lib/documentRenderer';
 import { newActivationToken, normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
+import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
 
 export interface BotDbUser {
   id: string;
@@ -95,6 +96,7 @@ export interface CreateClientInput {
 
 export interface CreateProductInput {
   name: string;
+  sku?: string;
   unit?: string;
   buyPrice?: number;
   sellPrice: number;
@@ -336,8 +338,18 @@ export const supabaseBotDb: BotDbAdapter = {
   async createDraftDocument(payload: any) {
     const sb = getBotSupabaseClient();
     const company = await this.getCompanySettings();
+    const formattedClientName = toSmartTitleCase(payload.clientName || '');
+    const formattedItems = (payload.items || []).map((it: any) => ({
+      ...it,
+      description: toSmartTitleCase(it.description || ''),
+      unit: toSmartTitleCase(it.unit || 'Pcs') || 'Pcs',
+      notes: it.notes ? toSmartTitleCase(it.notes) : undefined,
+    }));
+
     const docDate = new Date().toISOString().split('T')[0];
-    const docNumber = await buildNextDocNumber(sb, payload.docType, payload.clientName, company);
+    const docNumber = toUpperCode(
+      await buildNextDocNumber(sb, payload.docType, formattedClientName, company)
+    );
 
     let clientAddress = '-';
     let clientNpwp = '';
@@ -345,12 +357,14 @@ export const supabaseBotDb: BotDbAdapter = {
       const { data: matchedClient } = await sb
         .from('clients')
         .select('alamat_lengkap, npwp')
-        .ilike('nama_perusahaan', String(payload.clientName || '').trim())
+        .ilike('nama_perusahaan', formattedClientName)
         .limit(1)
         .maybeSingle();
       if (matchedClient) {
-        clientAddress = matchedClient.alamat_lengkap || '-';
-        clientNpwp = matchedClient.npwp || '';
+        clientAddress = matchedClient.alamat_lengkap
+          ? toSmartTitleCase(matchedClient.alamat_lengkap)
+          : '-';
+        clientNpwp = matchedClient.npwp ? toUpperCode(matchedClient.npwp) : '';
       }
     } catch {
       // Abaikan jika gagal mengambil detail klien
@@ -363,10 +377,10 @@ export const supabaseBotDb: BotDbAdapter = {
       docDate,
       companyName: company.companyName,
       companyAddress: company.address,
-      clientName: payload.clientName,
+      clientName: formattedClientName,
       clientAddress,
       clientNpwp,
-      items: payload.items,
+      items: formattedItems,
       subtotal: isSj ? 0 : payload.subtotal,
       salesDiscount: isSj ? 0 : payload.salesDiscount,
       dppNilaiLain: isSj ? 0 : payload.dppNilaiLain,
@@ -387,8 +401,8 @@ export const supabaseBotDb: BotDbAdapter = {
             doc_type: payload.docType,
             doc_number: docNumber,
             doc_date: docDate,
-            client_name: payload.clientName,
-            items: payload.items,
+            client_name: formattedClientName,
+            items: formattedItems,
             subtotal: renderPayload.subtotal,
             sales_discount: renderPayload.salesDiscount,
             dpp_nilai_lain: renderPayload.dppNilaiLain,
@@ -475,8 +489,8 @@ export const supabaseBotDb: BotDbAdapter = {
         .from('clients')
         .insert([
           {
-            nama_perusahaan: draft.clientName.trim(),
-            alamat_lengkap: '-',
+            nama_perusahaan: toSmartTitleCase(draft.clientName),
+            alamat_lengkap: draft.clientAddress && draft.clientAddress !== '-' ? toSmartTitleCase(draft.clientAddress) : '-',
           },
         ])
         .select('id')
@@ -531,9 +545,10 @@ export const supabaseBotDb: BotDbAdapter = {
         webDocId = Number(insertedDoc.id);
         const lineRows = draft.items.map((it) => ({
           document_id: webDocId,
-          nama_barang_jasa: it.description,
+          nama_barang_jasa: toSmartTitleCase(it.description),
           qty: it.qty,
-          satuan: 'Pcs',
+          satuan: toSmartTitleCase(it.unit || 'Pcs') || 'Pcs',
+          keterangan: it.notes ? toSmartTitleCase(it.notes) : null,
           harga_satuan: it.unitPrice,
           diskon_item: 0,
         }));
@@ -795,9 +810,9 @@ export const supabaseBotDb: BotDbAdapter = {
     const date = p.paymentDate || todayIso();
     const revenueAccount = doc.kategori_akun || '4-1001';
 
-    const parts = [`Pembayaran Invoice ${doc.nomor_internal}`];
-    if (p.paymentMethod) parts.push(`via ${p.paymentMethod}`);
-    if (pph > 0) parts.push(`PPh 23 dipotong Rp${pph.toLocaleString('id-ID')}${p.bupotNumber ? ` (Bupot ${p.bupotNumber})` : ''}`);
+    const parts = [`Pembayaran Invoice ${toUpperCode(String(doc.nomor_internal))}`];
+    if (p.paymentMethod) parts.push(`via ${toSmartTitleCase(p.paymentMethod)}`);
+    if (pph > 0) parts.push(`PPh 23 dipotong Rp${pph.toLocaleString('id-ID')}${p.bupotNumber ? ` (Bupot ${toUpperCode(p.bupotNumber)})` : ''}`);
     if (!fullyPaid) parts.push('(pembayaran sebagian)');
     const keterangan = `[MASUK] ${parts.join(' ')}`;
 
@@ -855,7 +870,7 @@ export const supabaseBotDb: BotDbAdapter = {
     const date = p.txDate || todayIso();
     const tag = p.fiscalTag ? `[${p.fiscalTag.toUpperCase()}] ` : '';
     const label = p.txType === 'income' ? '[MASUK]' : '[KELUAR]';
-    const keterangan = `${label} ${tag}${p.description}`;
+    const keterangan = `${label} ${tag}${toSmartTitleCase(p.description)}`;
     const amount = Math.round(p.amount);
     const cashType = p.txType === 'income' ? 'DEBIT' : 'KREDIT';
     const otherType = p.txType === 'income' ? 'KREDIT' : 'DEBIT';
@@ -872,7 +887,7 @@ export const supabaseBotDb: BotDbAdapter = {
     const sb = getBotSupabaseClient();
     const { count } = await sb.from('fixed_assets').select('id', { count: 'exact', head: true });
     const baseRow = {
-      asset_name: p.assetName,
+      asset_name: toSmartTitleCase(p.assetName),
       acquisition_date: p.acquisitionDate || todayIso(),
       acquisition_cost: Math.round(p.acquisitionCost),
       residual_value: 0,
@@ -895,12 +910,17 @@ export const supabaseBotDb: BotDbAdapter = {
   async createClient(p: CreateClientInput) {
     const sb = getBotSupabaseClient();
     const basic = {
-      nama_perusahaan: p.companyName,
-      npwp: p.npwp || null,
-      alamat_lengkap: p.address || '-',
+      nama_perusahaan: toSmartTitleCase(p.companyName),
+      npwp: p.npwp ? toUpperCode(p.npwp) : null,
+      alamat_lengkap: p.address ? toSmartTitleCase(p.address) : '-',
     };
     let { error } = await sb.from('clients').insert([
-      { ...basic, email: p.email || null, phone_wa: p.phoneWa || null, pic_name: p.picName || null },
+      {
+        ...basic,
+        email: p.email ? p.email.trim().toLowerCase() : null,
+        phone_wa: p.phoneWa || null,
+        pic_name: p.picName ? toSmartTitleCase(p.picName) : null,
+      },
     ]);
     if (error) {
       const retry = await sb.from('clients').insert([basic]);
@@ -912,9 +932,9 @@ export const supabaseBotDb: BotDbAdapter = {
   async createProduct(p: CreateProductInput) {
     const sb = getBotSupabaseClient();
     const basic = {
-      kode_barang: null,
-      nama_barang: p.name,
-      satuan: p.unit || 'Pcs',
+      kode_barang: p.sku ? toUpperCode(p.sku) : null,
+      nama_barang: toSmartTitleCase(p.name),
+      satuan: toSmartTitleCase(p.unit || 'Pcs') || 'Pcs',
       harga_modal: p.buyPrice || 0,
       harga_jual: p.sellPrice,
     };
@@ -954,8 +974,8 @@ export const supabaseBotDb: BotDbAdapter = {
     const { error } = await sb.from('user_profiles').insert([
       {
         id,
-        email: `tg_${emailSlug}@lpj.co.id`,
-        full_name: p.fullName.trim(),
+        email: `tg_${emailSlug}@lpj.co.id`.toLowerCase(),
+        full_name: toSmartTitleCase(p.fullName),
         role: p.role,
         is_active: true,
         telegram_chat_id: null,

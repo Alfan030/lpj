@@ -1,5 +1,6 @@
 import { DEFAULT_AI_MODEL, FALLBACK_AI_MODEL } from '@/lib/aiModels';
 import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
+import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
 
 export interface ChatTurn {
   role: 'user' | 'assistant';
@@ -129,10 +130,10 @@ function cleanItems(raw: unknown, withPrice: boolean) {
   if (!Array.isArray(raw)) return [];
   return raw
     .map((it: any) => ({
-      description: toStr(it?.description ?? it?.name),
+      description: toSmartTitleCase(toStr(it?.description ?? it?.name)),
       qty: toQty(it?.qty),
       unitPrice: withPrice ? toMoney(it?.unitPrice ?? it?.price) : 0,
-      unit: toStr(it?.unit),
+      unit: toSmartTitleCase(toStr(it?.unit)) || 'Pcs',
     }))
     .filter((it) => it.description.length > 0);
 }
@@ -148,7 +149,7 @@ export function sanitizeIntent(
   switch (intent) {
     case 'create_invoice':
     case 'create_penawaran': {
-      const clientName = toStr(d.clientName);
+      const clientName = toSmartTitleCase(toStr(d.clientName));
       const items = cleanItems(d.items, true);
       if (!clientName) return clarify('Untuk siapa dokumen ini dibuat? Sebutkan nama klien/perusahaan.');
       if (items.length === 0) return clarify('Barang atau jasa apa yang ditagihkan, berapa qty dan harga satuannya?');
@@ -162,12 +163,12 @@ export function sanitizeIntent(
           salesDiscount: toMoney(d.salesDiscount),
           includePpn: typeof d.includePpn === 'boolean' ? d.includePpn : undefined,
           validDays: Number(d.validDays) > 0 ? Math.round(Number(d.validDays)) : undefined,
-          notes: toStr(d.notes),
+          notes: toSmartTitleCase(toStr(d.notes)),
         },
       };
     }
     case 'create_surat_jalan': {
-      const clientName = toStr(d.clientName);
+      const clientName = toSmartTitleCase(toStr(d.clientName));
       const items = cleanItems(d.items, false);
       if (!clientName) return clarify('Surat jalan ini untuk klien siapa?');
       if (items.length === 0) return clarify('Barang apa saja yang dikirim dan berapa qty-nya?');
@@ -176,16 +177,16 @@ export function sanitizeIntent(
         data: {
           clientName,
           items,
-          deliveryAddress: toStr(d.deliveryAddress),
+          deliveryAddress: toSmartTitleCase(toStr(d.deliveryAddress)),
           deliveryDate: toDate(d.deliveryDate),
-          notes: toStr(d.notes),
+          notes: toSmartTitleCase(toStr(d.notes)),
         },
       };
     }
     case 'record_payment': {
       const amountPaid = toMoney(d.amountPaid);
-      const docNumber = toStr(d.docNumber);
-      const clientName = toStr(d.clientName);
+      const docNumber = toUpperCode(toStr(d.docNumber));
+      const clientName = toSmartTitleCase(toStr(d.clientName));
       if (!docNumber && !clientName) return clarify('Pembayaran untuk invoice nomor berapa, atau dari klien siapa?');
       if (amountPaid <= 0) return clarify('Berapa nominal yang dibayarkan?');
       return {
@@ -195,15 +196,15 @@ export function sanitizeIntent(
           clientName,
           amountPaid,
           paymentDate: toDate(d.paymentDate),
-          paymentMethod: toStr(d.paymentMethod),
+          paymentMethod: toSmartTitleCase(toStr(d.paymentMethod)),
           pph23Withheld: toMoney(d.pph23Withheld),
-          bupotNumber: toStr(d.bupotNumber),
+          bupotNumber: toUpperCode(toStr(d.bupotNumber)),
         },
       };
     }
     case 'record_cash_tx': {
       const amount = toMoney(d.amount);
-      const description = toStr(d.description);
+      const description = toSmartTitleCase(toStr(d.description));
       const txType = d.txType === 'income' || d.txType === 'expense' ? d.txType : '';
       if (!txType) return clarify('Ini uang masuk (pemasukan) atau uang keluar (pengeluaran)?');
       if (amount <= 0) return clarify('Berapa nominal transaksinya?');
@@ -215,14 +216,14 @@ export function sanitizeIntent(
           txType,
           amount,
           description,
-          categoryAccountCode: toStr(d.categoryAccountCode) || undefined,
+          categoryAccountCode: toUpperCode(toStr(d.categoryAccountCode)) || undefined,
           txDate: toDate(d.txDate),
           fiscalTag: FISCAL_TAGS.includes(tag) ? tag : null,
         },
       };
     }
     case 'create_fixed_asset': {
-      const assetName = toStr(d.assetName);
+      const assetName = toSmartTitleCase(toStr(d.assetName));
       const acquisitionCost = toMoney(d.acquisitionCost);
       const life = Math.round(Number(d.commercialLifeYears));
       if (!assetName) return clarify('Aset tetap apa yang dibeli?');
@@ -240,22 +241,22 @@ export function sanitizeIntent(
       };
     }
     case 'create_client': {
-      const companyName = toStr(d.companyName);
+      const companyName = toSmartTitleCase(toStr(d.companyName));
       if (!companyName) return clarify('Siapa nama perusahaan klien yang ingin ditambahkan?');
       return {
         intent,
         data: {
           companyName,
-          npwp: toStr(d.npwp),
-          address: toStr(d.address),
-          email: toStr(d.email),
+          npwp: toUpperCode(toStr(d.npwp)),
+          address: toSmartTitleCase(toStr(d.address)),
+          email: toStr(d.email).toLowerCase(),
           phoneWa: toStr(d.phoneWa),
-          picName: toStr(d.picName),
+          picName: toSmartTitleCase(toStr(d.picName)),
         },
       };
     }
     case 'create_product': {
-      const name = toStr(d.name);
+      const name = toSmartTitleCase(toStr(d.name));
       const sellPrice = toMoney(d.sellPrice);
       if (!name) return clarify('Apa nama barang yang ingin ditambahkan?');
       if (sellPrice <= 0) return clarify(`Berapa harga jual "${name}"?`);
@@ -263,7 +264,8 @@ export function sanitizeIntent(
         intent,
         data: {
           name,
-          unit: toStr(d.unit) || 'Pcs',
+          sku: d.sku ? toUpperCode(toStr(d.sku)) : '',
+          unit: toSmartTitleCase(toStr(d.unit)) || 'Pcs',
           buyPrice: toMoney(d.buyPrice),
           sellPrice,
           stockQty: d.stockQty == null ? 0 : Math.max(0, Math.round(Number(d.stockQty)) || 0),
@@ -271,7 +273,7 @@ export function sanitizeIntent(
       };
     }
     case 'create_user': {
-      const fullName = toStr(d.fullName);
+      const fullName = toSmartTitleCase(toStr(d.fullName));
       const rawUsername = toStr(d.telegramUsername);
       const rawPhone = toStr(d.phoneNumber);
       if (!fullName) return clarify('Siapa nama lengkap user yang ingin didaftarkan?');
@@ -294,7 +296,7 @@ export function sanitizeIntent(
     case 'check_unpaid':
       return { intent, data: { keyword: toStr(d.keyword) } };
     case 'delete_doc': {
-      const docNumber = toStr(d.docNumber);
+      const docNumber = toUpperCode(toStr(d.docNumber));
       if (!docNumber) return clarify('Nomor dokumen mana yang ingin dihapus?');
       return { intent, data: { docNumber } };
     }

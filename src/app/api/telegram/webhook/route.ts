@@ -13,6 +13,7 @@ import { supabaseBotDb, type BotDbAdapter, type BotDbUser } from '@/lib/telegram
 import { parseUserIntent, AiNotConfiguredError, type AiIntent, type ChatTurn } from '@/lib/telegramAiParser';
 import { AI_MODELS, DEFAULT_AI_MODEL, aiModelLabel, isValidAiModel } from '@/lib/aiModels';
 import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
+import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -398,7 +399,8 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 
       if (flow === 'add_user' && step === 'await_identity') {
         const [namePart, idPart] = rawText.split('|').map((s) => s.trim());
-        if (!namePart || !idPart) {
+        const formattedName = toSmartTitleCase(namePart || '');
+        if (!formattedName || !idPart) {
           await sendMessage(chatId, '⚠️ Format belum sesuai. Gunakan: <code>Nama Lengkap | @username atau No. HP</code>');
           return Response.json({ ok: true });
         }
@@ -409,11 +411,11 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           return Response.json({ ok: true });
         }
         await db.upsertSession(chatId, user.id, 'add_user', 'await_role', {
-          fullName: namePart,
+          fullName: formattedName,
           telegramUsername,
           phoneNumber,
         });
-        await sendMessage(chatId, `Pilih peran untuk <b>${esc(namePart)}</b>:`, [
+        await sendMessage(chatId, `Pilih peran untuk <b>${esc(formattedName)}</b>:`, [
           [
             { text: '👑 Owner', callback_data: 'user_role:owner' },
             { text: '💼 Finance', callback_data: 'user_role:finance' },
@@ -425,12 +427,13 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       }
 
       if (flow === 'delete_doc' && step === 'await_doc_number') {
+        const docNumberUpper = toUpperCode(rawText);
         await sendMessage(
           chatId,
-          `⚠️ Yakin ingin menghapus dokumen <code>${esc(rawText)}</code>? Dokumen akan hilang dari daftar aktif web.`,
+          `⚠️ Yakin ingin menghapus dokumen <code>${esc(docNumberUpper)}</code>? Dokumen akan hilang dari daftar aktif web.`,
           [
             [
-              { text: '✅ Ya, Hapus Dokumen', callback_data: `confirm_del:${rawText}` },
+              { text: '✅ Ya, Hapus Dokumen', callback_data: `confirm_del:${docNumberUpper}` },
               { text: '❌ Batal', callback_data: 'cancel' },
             ],
           ]
@@ -442,14 +445,15 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         const payload = session!.draft_payload || {};
 
         if (step === 'await_client') {
-          payload.clientName = rawText;
+          const formattedClient = toSmartTitleCase(rawText);
+          payload.clientName = formattedClient;
           await db.upsertSession(chatId, user.id, flow, 'await_items', payload);
           const isSj = payload.docType === 'surat_jalan';
           await sendMessage(
             chatId,
             isSj
-              ? `Klien: <b>${esc(rawText)}</b>\n\nKirim rincian barang dikirim per baris:\n<code>Nama Barang | Qty</code>\n\nContoh:\n<code>Plat Baja 5mm | 10\nPipa Besi | 5</code>`
-              : `Klien: <b>${esc(rawText)}</b>\n\nKirim rincian barang/jasa per baris:\n<code>Nama Barang | Qty | Harga Satuan</code>\n\nContoh:\n<code>Kertas A4 | 10 | 55000\nTinta Printer | 2 | 120000</code>`
+              ? `Klien: <b>${esc(formattedClient)}</b>\n\nKirim rincian barang dikirim per baris:\n<code>Nama Barang | Qty</code>\n\nContoh:\n<code>Plat Baja 5mm | 10\nPipa Besi | 5</code>`
+              : `Klien: <b>${esc(formattedClient)}</b>\n\nKirim rincian barang/jasa per baris:\n<code>Nama Barang | Qty | Harga Satuan</code>\n\nContoh:\n<code>Kertas A4 | 10 | 55000\nTinta Printer | 2 | 120000</code>`
           );
           return Response.json({ ok: true });
         }
@@ -460,8 +464,9 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             .map((line) => line.split('|').map((s) => s.trim()))
             .filter((parts) => parts.length >= 2 && parts[0].length > 0)
             .map(([description, qtyStr, priceStr]) => ({
-              description,
+              description: toSmartTitleCase(description),
               qty: Math.max(1, Number(qtyStr) || 1),
+              unit: 'Pcs',
               unitPrice: Math.max(0, Number((priceStr || '0').replace(/[^\d]/g, '')) || 0),
             }));
 
@@ -508,7 +513,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 interface DraftInput {
   docType: DocType;
   clientName: string;
-  items: { description: string; qty: number; unitPrice: number }[];
+  items: { description: string; qty: number; unit?: string; unitPrice: number; notes?: string }[];
   calc: ReturnType<typeof calculateInvoice>;
   extraLines?: string[];
   requestOrigin?: string;
@@ -707,7 +712,13 @@ async function handleAiMessage(
       await sendDraftPreview(db, chatId, user, {
         docType,
         clientName: data.clientName,
-        items: data.items.map((i: any) => ({ description: i.description, qty: i.qty, unitPrice: i.unitPrice })),
+        items: data.items.map((i: any) => ({
+          description: i.description,
+          qty: i.qty,
+          unit: i.unit || 'Pcs',
+          unitPrice: i.unitPrice,
+          notes: data.notes || '',
+        })),
         calc,
         extraLines,
         requestOrigin,
