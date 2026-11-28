@@ -18,15 +18,15 @@ export async function updateSession(request: NextRequest) {
   // Wajib kecualikan webhook Telegram, preview gambar, serta panggilan PDF internal ber-secret
   const expectedSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
   const internalSecret = (request.headers.get('x-internal-preview-secret') || '').trim();
-  const isInternalPdfCall =
+  const isInternalDocExportCall =
     Boolean(expectedSecret && internalSecret === expectedSecret) &&
-    /^\/api\/documents\/[^/]+\/pdf$/.test(pathname);
+    /^\/api\/documents\/[^/]+\/(pdf|excel)$/.test(pathname);
 
   if (
     pathname === '/api/telegram' ||
     pathname.startsWith('/api/telegram/') ||
     pathname.startsWith('/api/documents/preview-') ||
-    isInternalPdfCall
+    isInternalDocExportCall
   ) {
     return NextResponse.next({ request });
   }

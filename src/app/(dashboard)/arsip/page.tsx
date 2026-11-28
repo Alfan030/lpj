@@ -30,9 +30,10 @@ import {
   AlertCircle,
   RefreshCw,
   Download,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { formatRupiah } from '@/utils/format';
-import { downloadPdfByDocId } from '@/lib/downloadUnifiedPdf';
+import { downloadExcelByDocId, downloadPdfByDocId } from '@/lib/downloadUnifiedPdf';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import { toast } from 'sonner';
@@ -176,19 +177,32 @@ export default function ArsipPage() {
     }
   };
 
+  const canManageDocNumber = role === 'admin' || role === 'owner' || role === 'finance';
+
   const handleSaveFp = async (docId: number) => {
-    if (!newFpNumber.trim()) {
-      toast.error('Nomor Faktur Pajak tidak boleh kosong.');
+    const cleaned = newFpNumber.trim().replace(/\s+/g, ' ').toUpperCase();
+    if (!cleaned) {
+      toast.error('Nomor surat tidak boleh kosong.');
       return;
     }
 
     setUpdating(true);
     try {
-      await updateDocument(docId, { nomor_internal: newFpNumber });
-      toast.success('Nomor dokumen diperbarui menjadi nomor Faktur Pajak.');
+      const res = await fetch(`/api/documents/${docId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ docNumber: cleaned }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || `Gagal memperbarui nomor surat (${res.status})`);
+      }
+
+      await fetchDocuments();
+      toast.success(`Nomor surat diperbarui ke ${json.docNumber || cleaned} (otomatis sinkron ke PDF & Excel).`);
       setEditingId(null);
-    } catch {
-      toast.error('Gagal menyimpan nomor Faktur Pajak.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal menyimpan nomor surat.');
     } finally {
       setUpdating(false);
     }
@@ -232,7 +246,17 @@ export default function ArsipPage() {
         return;
       }
 
-      await updateDocument(docId, { nomor_internal: nomorFaktur, faktur_pajak_url: fileUrl });
+      const patchRes = await fetch(`/api/documents/${docId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ docNumber: nomorFaktur }),
+      });
+      if (!patchRes.ok) {
+        const pErr = await patchRes.json().catch(() => ({}));
+        throw new Error(pErr?.error || 'Gagal menyinkronkan nomor Faktur Pajak.');
+      }
+      await updateDocument(docId, { faktur_pajak_url: fileUrl });
+      await fetchDocuments();
       toast.success(`Nomor Faktur Pajak terekam: ${nomorFaktur}`);
       setEditingId(null);
     } catch (err: any) {
@@ -423,18 +447,18 @@ export default function ArsipPage() {
                         {editingId === doc.id ? (
                           <div className="flex items-center gap-1.5">
                             <Input
-                              aria-label="Nomor Faktur Pajak"
+                              aria-label="Edit Nomor Surat"
                               value={newFpNumber}
                               onChange={(e) => setNewFpNumber(e.target.value)}
-                              className="w-40 text-xs font-mono"
-                              placeholder="Nomor FP..."
+                              className="w-44 text-xs font-mono uppercase"
+                              placeholder="Nomor Surat..."
                               disabled={updating}
                             />
                             <Button
                               type="button"
                               size="icon-sm"
                               variant="ghost"
-                              aria-label="Simpan nomor Faktur Pajak"
+                              aria-label="Simpan Nomor Surat"
                               onClick={() => handleSaveFp(doc.id)}
                               disabled={updating}
                             >
@@ -444,27 +468,29 @@ export default function ArsipPage() {
                                 <Check className="w-4 h-4 text-primary" aria-hidden="true" />
                               )}
                             </Button>
-                            <label
-                              htmlFor={`fp-upload-${doc.id}`}
-                              className="inline-flex items-center justify-center size-11 sm:size-9 rounded-lg hover:bg-muted text-foreground focus-within:ring-2 focus-within:ring-ring"
-                              title="Unggah berkas Faktur Pajak untuk OCR"
-                            >
-                              <span className="sr-only">Unggah berkas Faktur Pajak</span>
-                              <Upload className="w-4 h-4" aria-hidden="true" />
-                              <input
-                                id={`fp-upload-${doc.id}`}
-                                type="file"
-                                accept="image/*,application/pdf"
-                                className="sr-only"
-                                onChange={(e) => handleUploadFp(doc.id, e)}
-                                disabled={updating}
-                              />
-                            </label>
+                            {doc.tipe_dokumen === 'Invoice' && (
+                              <label
+                                htmlFor={`fp-upload-${doc.id}`}
+                                className="inline-flex items-center justify-center size-11 sm:size-9 rounded-lg hover:bg-muted text-foreground focus-within:ring-2 focus-within:ring-ring"
+                                title="Unggah berkas Faktur Pajak untuk OCR"
+                              >
+                                <span className="sr-only">Unggah berkas Faktur Pajak</span>
+                                <Upload className="w-4 h-4" aria-hidden="true" />
+                                <input
+                                  id={`fp-upload-${doc.id}`}
+                                  type="file"
+                                  accept="image/*,application/pdf"
+                                  className="sr-only"
+                                  onChange={(e) => handleUploadFp(doc.id, e)}
+                                  disabled={updating}
+                                />
+                              </label>
+                            )}
                             <Button
                               type="button"
                               size="icon-sm"
                               variant="ghost"
-                              aria-label="Batalkan input Faktur Pajak"
+                              aria-label="Batalkan edit Nomor Surat"
                               onClick={handleCancelEdit}
                               disabled={updating}
                             >
@@ -472,7 +498,21 @@ export default function ArsipPage() {
                             </Button>
                           </div>
                         ) : (
-                          <span>{doc.nomor_internal}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span>{doc.nomor_internal}</span>
+                            {canManageDocNumber && (
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                title="Edit Nomor Surat"
+                                aria-label={`Edit nomor surat ${doc.nomor_internal}`}
+                                onClick={() => handleEditClick(doc)}
+                              >
+                                <Edit3 className="w-3.5 h-3.5 text-muted-foreground hover:text-foreground" aria-hidden="true" />
+                              </Button>
+                            )}
+                          </div>
                         )}
                       </TableCell>
                       <TableCell>
@@ -526,7 +566,7 @@ export default function ArsipPage() {
                                 toast.info(`Menyiapkan PDF ${doc.nomor_internal}...`);
                                 await downloadPdfByDocId(
                                   doc.id,
-                                  `${doc.tipe_dokumen}-${doc.nomor_internal.replace(/\//g, '_')}.pdf`
+                                  `${doc.nomor_internal.replace(/\//g, '-')}.pdf`
                                 );
                               } catch (err: any) {
                                 toast.error(err?.message || 'Gagal mengunduh PDF.');
@@ -534,6 +574,24 @@ export default function ArsipPage() {
                             }}
                           >
                             <Download className="w-3.5 h-3.5" aria-hidden="true" /> PDF
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={async () => {
+                              try {
+                                toast.info(`Menyiapkan Excel ${doc.nomor_internal}...`);
+                                await downloadExcelByDocId(
+                                  doc.id,
+                                  `${doc.nomor_internal.replace(/\//g, '-')}.xlsx`
+                                );
+                              } catch (err: any) {
+                                toast.error(err?.message || 'Gagal mengunduh Excel.');
+                              }
+                            }}
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" /> Excel
                           </Button>
                           <Button
                             type="button"
@@ -553,14 +611,14 @@ export default function ArsipPage() {
                               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" /> FP
                             </Button>
                           )}
-                          {doc.tipe_dokumen === 'Invoice' && editingId !== doc.id && role === 'admin' && (
+                          {canManageDocNumber && editingId !== doc.id && (
                             <Button
                               type="button"
                               variant="ghost"
                               size="xs"
                               onClick={() => handleEditClick(doc)}
                             >
-                              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" /> Input FP
+                              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" /> Edit No
                             </Button>
                           )}
                           {role === 'admin' && (

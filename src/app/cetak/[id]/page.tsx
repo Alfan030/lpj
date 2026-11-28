@@ -7,10 +7,10 @@ import { supabase } from '@/lib/supabase';
 import { InvoiceA4Template } from '@/components/templates/InvoiceA4Template';
 import { SuratJalanA4Template } from '@/components/templates/SuratJalanA4Template';
 import { SuratPenawaranA4Template } from '@/components/templates/SuratPenawaranA4Template';
-import { Loader2, Printer, ArrowLeft, AlertCircle, Download } from 'lucide-react';
+import { Loader2, Printer, ArrowLeft, AlertCircle, Download, FileSpreadsheet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useStore } from '@/store/useStore';
-import { downloadPdfByDocId } from '@/lib/downloadUnifiedPdf';
+import { downloadExcelByDocId, downloadPdfByDocId } from '@/lib/downloadUnifiedPdf';
 import { toast } from 'sonner';
 
 export default function CetakPage() {
@@ -137,10 +137,28 @@ export default function CetakPage() {
             variant="outline"
             onClick={async () => {
               try {
+                toast.info('Menyiapkan berkas Excel...');
+                await downloadExcelByDocId(
+                  doc.id,
+                  `${doc.nomor_internal.replace(/\//g, '-')}.xlsx`
+                );
+              } catch (err: any) {
+                toast.error(err?.message || 'Gagal mengunduh Excel.');
+              }
+            }}
+            className="font-semibold"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" aria-hidden="true" /> Unduh Excel (.xlsx)
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={async () => {
+              try {
                 toast.info('Menyiapkan berkas PDF...');
                 await downloadPdfByDocId(
                   doc.id,
-                  `${doc.tipe_dokumen}-${doc.nomor_internal.replace(/\//g, '_')}.pdf`
+                  `${doc.nomor_internal.replace(/\//g, '-')}.pdf`
                 );
               } catch (err: any) {
                 toast.error(err?.message || 'Gagal mengunduh PDF.');

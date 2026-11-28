@@ -6,6 +6,7 @@ import type { RenderDocPayload } from '@/lib/documentRenderer';
 import { formatOfficialDocNumber } from '@/lib/docNumbering';
 import { newActivationToken, normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
+import { lookupClientByName } from '@/lib/clientLookup';
 
 export interface BotDbUser {
   id: string;
@@ -28,7 +29,7 @@ export interface BotDbAdapter {
   }>;
   createDraftDocument(payload: any): Promise<{ id: string; docNumber: string; renderPayload: RenderDocPayload }>;
   getDraftRenderPayload(docId: string): Promise<RenderDocPayload | null>;
-  approveDocument(docId: string): Promise<RenderDocPayload>;
+  approveDocument(docId: string, fallbackDraft?: RenderDocPayload): Promise<RenderDocPayload>;
   attachApprovedPdfUrl(docId: string, pdfBytes: Uint8Array): Promise<string | null>;
   softDeleteDocument(docNumberOrId: string, userId: string): Promise<{ docNumber: string } | null>;
   queryUnpaidInvoices(
@@ -329,37 +330,53 @@ export const supabaseBotDb: BotDbAdapter = {
   async createDraftDocument(payload: any) {
     const sb = getBotSupabaseClient();
     const company = await this.getCompanySettings();
-    const formattedClientName = toSmartTitleCase(payload.clientName || '');
-    const formattedItems = (payload.items || []).map((it: any) => ({
-      ...it,
-      description: toSmartTitleCase(it.description || ''),
-      unit: toSmartTitleCase(it.unit || 'Pcs') || 'Pcs',
-      notes: it.notes ? toSmartTitleCase(it.notes) : undefined,
-    }));
+    const rawFormattedName = toSmartTitleCase(payload.clientName || '');
 
-    const docDate = new Date().toISOString().split('T')[0];
-    const docNumber = toUpperCode(
-      await buildNextDocNumber(sb, payload.docType, formattedClientName, company)
-    );
+    let clientId: number | null = null;
+    let resolvedClientName = rawFormattedName;
+    let clientAddress =
+      payload.clientAddress && payload.clientAddress !== '-'
+        ? toSmartTitleCase(payload.clientAddress)
+        : '-';
+    let clientNpwp = payload.clientNpwp ? toUpperCode(payload.clientNpwp) : '';
 
-    let clientAddress = '-';
-    let clientNpwp = '';
     try {
-      const { data: matchedClient } = await sb
-        .from('clients')
-        .select('alamat_lengkap, npwp')
-        .ilike('nama_perusahaan', formattedClientName)
-        .limit(1)
-        .maybeSingle();
-      if (matchedClient) {
-        clientAddress = matchedClient.alamat_lengkap
-          ? toSmartTitleCase(matchedClient.alamat_lengkap)
-          : '-';
-        clientNpwp = matchedClient.npwp ? toUpperCode(matchedClient.npwp) : '';
+      const matched = await lookupClientByName(rawFormattedName, sb);
+      if (matched) {
+        clientId = matched.id;
+        resolvedClientName = matched.companyName || rawFormattedName;
+        if (matched.address && matched.address !== '-') {
+          clientAddress = matched.address;
+        }
+        if (matched.npwp) {
+          clientNpwp = matched.npwp;
+        }
       }
     } catch {
       // Abaikan jika gagal mengambil detail klien
     }
+
+    const poNumber = payload.poNumber ? toUpperCode(String(payload.poNumber)) : undefined;
+    const poDate = payload.poDate ? String(payload.poDate).trim() : undefined;
+
+    const formattedItems = (payload.items || []).map((it: any, idx: number) => ({
+      ...it,
+      description: toSmartTitleCase(it.description || ''),
+      unit: toSmartTitleCase(it.unit || 'Pcs') || 'Pcs',
+      notes: it.notes ? toSmartTitleCase(it.notes) : undefined,
+      ...(idx === 0
+        ? {
+            _poNumber: poNumber,
+            _poDate: poDate,
+            _clientAddress: clientAddress,
+          }
+        : {}),
+    }));
+
+    const docDate = new Date().toISOString().split('T')[0];
+    const docNumber = toUpperCode(
+      await buildNextDocNumber(sb, payload.docType, resolvedClientName, company)
+    );
 
     const isSj = payload.docType === 'surat_jalan';
     const renderPayload: RenderDocPayload = {
@@ -368,9 +385,11 @@ export const supabaseBotDb: BotDbAdapter = {
       docDate,
       companyName: company.companyName,
       companyAddress: company.address,
-      clientName: formattedClientName,
+      clientName: resolvedClientName,
       clientAddress,
       clientNpwp,
+      poNumber,
+      poDate,
       items: formattedItems,
       subtotal: isSj ? 0 : payload.subtotal,
       salesDiscount: isSj ? 0 : payload.salesDiscount,
@@ -392,7 +411,9 @@ export const supabaseBotDb: BotDbAdapter = {
             doc_type: payload.docType,
             doc_number: docNumber,
             doc_date: docDate,
-            client_name: formattedClientName,
+            client_id: clientId,
+            client_name: resolvedClientName,
+            client_npwp: clientNpwp || null,
             items: formattedItems,
             subtotal: renderPayload.subtotal,
             sales_discount: renderPayload.salesDiscount,
@@ -433,6 +454,20 @@ export const supabaseBotDb: BotDbAdapter = {
         .maybeSingle();
 
       if (data) {
+        const rawItems = Array.isArray(data.items) ? data.items : [];
+        const firstMeta = rawItems[0] || {};
+        let clientAddress = firstMeta._clientAddress || '-';
+        let clientNpwp = data.client_npwp || '';
+        try {
+          const matched = await lookupClientByName(data.client_name || '', sb);
+          if (matched) {
+            if (matched.address && matched.address !== '-') clientAddress = matched.address;
+            if (matched.npwp) clientNpwp = matched.npwp;
+          }
+        } catch {
+          // Ignore lookup error
+        }
+
         return {
           docType: data.doc_type,
           docNumber: data.doc_number,
@@ -440,7 +475,11 @@ export const supabaseBotDb: BotDbAdapter = {
           companyName: company.companyName,
           companyAddress: company.address,
           clientName: data.client_name,
-          items: Array.isArray(data.items) ? data.items : [],
+          clientAddress,
+          clientNpwp,
+          poNumber: firstMeta._poNumber || undefined,
+          poDate: firstMeta._poDate || undefined,
+          items: rawItems,
           subtotal: Number(data.subtotal) || 0,
           salesDiscount: Number(data.sales_discount) || 0,
           dppNilaiLain: Number(data.dpp_nilai_lain) || 0,
@@ -455,33 +494,49 @@ export const supabaseBotDb: BotDbAdapter = {
     return null;
   },
 
-  async approveDocument(docId: string) {
+  async approveDocument(docId: string, fallbackDraft?: RenderDocPayload) {
     const sb = getBotSupabaseClient();
-    const draft = await this.getDraftRenderPayload(docId);
+    const loadedDraft = await this.getDraftRenderPayload(docId);
+    const draft: RenderDocPayload | null = loadedDraft
+      ? {
+          ...loadedDraft,
+          poNumber: loadedDraft.poNumber || fallbackDraft?.poNumber,
+          poDate: loadedDraft.poDate || fallbackDraft?.poDate,
+          clientAddress:
+            loadedDraft.clientAddress && loadedDraft.clientAddress !== '-'
+              ? loadedDraft.clientAddress
+              : fallbackDraft?.clientAddress || '-',
+          clientNpwp: loadedDraft.clientNpwp || fallbackDraft?.clientNpwp || '',
+        }
+      : fallbackDraft || null;
+
     if (!draft) {
       throw new Error('Draft dokumen tidak ditemukan atau sudah kedaluwarsa.');
     }
 
-    // 1. Cari atau buat klien di tabel clients agar tersinkronisasi penuh dengan Web
+    // 1. Cari atau buat klien di tabel clients (ILIKE toleran PT/PT./CV) agar tersinkronisasi penuh dengan Web
     let clientId: number | null = null;
-    const { data: existingClient } = await sb
-      .from('clients')
-      .select('id, alamat_lengkap, npwp')
-      .ilike('nama_perusahaan', draft.clientName.trim())
-      .limit(1)
-      .maybeSingle();
+    const matchedClient = await lookupClientByName(draft.clientName, sb);
 
-    if (existingClient?.id) {
-      clientId = Number(existingClient.id);
-      draft.clientAddress = existingClient.alamat_lengkap || draft.clientAddress || '-';
-      draft.clientNpwp = existingClient.npwp || draft.clientNpwp || '';
+    if (matchedClient?.id) {
+      clientId = matchedClient.id;
+      draft.clientName = matchedClient.companyName || draft.clientName;
+      if (matchedClient.address && matchedClient.address !== '-') {
+        draft.clientAddress = matchedClient.address;
+      }
+      if (matchedClient.npwp) {
+        draft.clientNpwp = matchedClient.npwp;
+      }
     } else {
       const { data: newClient, error: clientErr } = await sb
         .from('clients')
         .insert([
           {
             nama_perusahaan: toSmartTitleCase(draft.clientName),
-            alamat_lengkap: draft.clientAddress && draft.clientAddress !== '-' ? toSmartTitleCase(draft.clientAddress) : '-',
+            alamat_lengkap:
+              draft.clientAddress && draft.clientAddress !== '-'
+                ? toSmartTitleCase(draft.clientAddress)
+                : '-',
           },
         ])
         .select('id')
@@ -506,6 +561,8 @@ export const supabaseBotDb: BotDbAdapter = {
         tanggal_dokumen: draft.docDate,
         tipe_dokumen: webType,
         client_id: clientId,
+        po_number: draft.poNumber || null,
+        po_date: draft.poDate || null,
         dpp_amount: draft.subtotal - draft.salesDiscount,
         ppn_rate: draft.ppnAmount > 0 ? 11 : 0,
         ppn_amount: draft.ppnAmount,

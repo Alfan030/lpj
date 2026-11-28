@@ -142,7 +142,104 @@ export async function sendApprovedPdf(
   }
 }
 
+const XLSX_MIME =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+export async function sendApprovedExcel(
+  chatId: number,
+  excelBuffer: Uint8Array,
+  filename: string,
+  caption: string
+): Promise<boolean> {
+  const base = getApiBase();
+  if (!base) return false;
+
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('caption', caption);
+  form.append('parse_mode', 'HTML');
+  const arrayBuffer = excelBuffer.buffer.slice(
+    excelBuffer.byteOffset,
+    excelBuffer.byteOffset + excelBuffer.byteLength
+  ) as ArrayBuffer;
+  form.append('document', new Blob([arrayBuffer], { type: XLSX_MIME }), filename);
+
+  try {
+    const res = await fetch(`${base}/sendDocument`, { method: 'POST', body: form });
+    if (!res.ok) {
+      console.error(`Telegram sendExcel failed (${res.status}):`, await res.text());
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Telegram sendExcel fetch error:', err);
+    return false;
+  }
+}
+
 const MAX_VOICE_BYTES = 4 * 1024 * 1024; // 4 MB
+
+export async function downloadTelegramFileBytes(
+  fileId: string,
+  mimeHint?: string,
+  filenameHint?: string
+): Promise<{ bytes: Uint8Array; mimeType: string; filename: string }> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (!token) {
+    throw new Error('TELEGRAM_BOT_TOKEN belum dikonfigurasi.');
+  }
+
+  const metaRes = await fetch(
+    `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`
+  );
+  if (!metaRes.ok) {
+    throw new Error(`Gagal mengambil info file Telegram (${metaRes.status}).`);
+  }
+
+  const metaJson: any = await metaRes.json();
+  const filePath: string | undefined = metaJson?.result?.file_path;
+  const fileSize: number = Number(metaJson?.result?.file_size || 0);
+
+  if (!filePath) {
+    throw new Error('File path lampiran tidak ditemukan dari Telegram.');
+  }
+  if (fileSize > MAX_VOICE_BYTES) {
+    throw new Error('Ukuran lampiran melebihi batas maksimal 4 MB.');
+  }
+
+  const fileRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+  if (!fileRes.ok) {
+    throw new Error(`Gagal mengunduh lampiran (${fileRes.status}).`);
+  }
+
+  const ab = await fileRes.arrayBuffer();
+  if (ab.byteLength > MAX_VOICE_BYTES) {
+    throw new Error('Ukuran lampiran melebihi batas maksimal 4 MB.');
+  }
+
+  const filename = filenameHint || filePath.split('/').pop() || 'attachment';
+  const lower = filename.toLowerCase();
+  let mimeType = (mimeHint || '').trim();
+  if (!mimeType || mimeType === 'application/octet-stream') {
+    if (lower.endsWith('.pdf')) mimeType = 'application/pdf';
+    else if (lower.endsWith('.xlsx')) mimeType = XLSX_MIME;
+    else if (lower.endsWith('.xls')) mimeType = 'application/vnd.ms-excel';
+    else if (lower.endsWith('.csv')) mimeType = 'text/csv';
+    else if (lower.endsWith('.png')) mimeType = 'image/png';
+    else if (lower.endsWith('.webp')) mimeType = 'image/webp';
+    else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) mimeType = 'image/jpeg';
+    else if (lower.endsWith('.mp3')) mimeType = 'audio/mpeg';
+    else if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) mimeType = 'audio/mp4';
+    else if (lower.endsWith('.wav')) mimeType = 'audio/wav';
+    else mimeType = 'audio/ogg';
+  }
+
+  return {
+    bytes: new Uint8Array(ab),
+    mimeType,
+    filename,
+  };
+}
 
 export async function downloadTelegramFileAsBase64(
   fileId: string,

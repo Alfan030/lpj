@@ -1,6 +1,8 @@
 import {
   answerCallbackQuery,
   downloadTelegramFileAsBase64,
+  downloadTelegramFileBytes,
+  sendApprovedExcel,
   sendApprovedPdf,
   sendChatAction,
   sendMessage,
@@ -66,10 +68,15 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 
       const rawText: string = (message?.text || message?.caption || '').trim();
       const voiceMedia = message?.voice || message?.audio;
+      const photoList = Array.isArray(message?.photo) ? message.photo : null;
+      const bestPhoto = photoList && photoList.length > 0 ? photoList[photoList.length - 1] : null;
+      const docMedia = message?.document || null;
+      const poAttachment = bestPhoto || docMedia;
+
       const firstToken = rawText.split(/\s+/)[0]?.toLowerCase() || '';
       const normalizedCommand = firstToken.startsWith('/') ? firstToken.split('@')[0] : '';
 
-      if (rawText || voiceMedia) await sendChatAction(chatId, 'typing');
+      if (rawText || voiceMedia || poAttachment) await sendChatAction(chatId, 'typing');
 
       // 1. /start (dan /start act_<token>) diproses SEBELUM pengecekan whitelist
       if (normalizedCommand === '/start') {
@@ -275,58 +282,85 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           return Response.json({ ok: true });
         }
 
-        // Approve Draft -> Simpan Permanen ke Web & Kirim PDF
+        if (data.startsWith('po_create:')) {
+          const docType = data.slice('po_create:'.length) as DocType;
+          const session = await db.getSession(chatId);
+          const poData = session?.draft_payload?.poData;
+          if (!poData || !Array.isArray(poData.items) || poData.items.length === 0) {
+            await sendMessage(chatId, '⚠️ Data PO di sesi sudah kedaluwarsa. Silakan kirim ulang berkas PO.');
+            return Response.json({ ok: true });
+          }
+
+          const company = await db.getCompanySettings();
+          const calc = calculateInvoice({
+            items: poData.items,
+            isPkp: company.isPkp,
+          });
+          await sendDraftPreview(db, chatId, user, {
+            docType,
+            clientName: poData.clientName,
+            clientAddress: poData.clientAddress,
+            poNumber: poData.poNumber || undefined,
+            poDate: poData.poDate || undefined,
+            items: poData.items,
+            calc,
+            requestOrigin,
+          });
+          return Response.json({ ok: true });
+        }
+
+        // Approve Draft -> Simpan Permanen ke Web & Kirim PDF + Excel (.xlsx)
         if (data.startsWith('approve:')) {
           const draftId = data.split(':')[1];
-          let approvedDoc = await db.getDraftRenderPayload(draftId);
-          if (!approvedDoc) {
-            const session = await db.getSession(chatId);
-            if (session?.draft_payload?.renderPayload) {
-              approvedDoc = session.draft_payload.renderPayload;
-            }
-          }
-          const finalDoc = await db.approveDocument(draftId);
-          const docForPdf = finalDoc || approvedDoc!;
-          const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForPdf.docNumber)}</code>\nKlien: ${esc(docForPdf.clientName)}\nTotal: <b>${fmtRp(docForPdf.grandTotal)}</b>`;
+          const session = await db.getSession(chatId);
+          const sessionRender = session?.draft_payload?.renderPayload;
+          const approvedDoc = (await db.getDraftRenderPayload(draftId)) || sessionRender;
+          const finalDoc = await db.approveDocument(draftId, sessionRender);
+          const docForExport = finalDoc || approvedDoc!;
+          await db.upsertSession(chatId, user.id, 'idle', 'start', {});
 
+          const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForExport.docNumber)}</code>\nKlien: ${esc(docForExport.clientName)}${docForExport.poNumber ? `\nPO: <code>${esc(docForExport.poNumber)}</code>` : ''}\nTotal: <b>${fmtRp(docForExport.grandTotal)}</b>`;
+          const baseFileName = docForExport.docNumber.replace(/[\/\\]+/g, '-');
+
+          const { generateOfficialA4Pdf, toOfficialDocPayload } = await import(
+            '@/lib/unifiedPdfGenerator'
+          );
+          const officialPayload = await toOfficialDocPayload({
+            docType: docForExport.docType,
+            docNumber: docForExport.docNumber,
+            docDate: docForExport.docDate,
+            poNumber: docForExport.poNumber,
+            poDate: docForExport.poDate,
+            client: {
+              name: docForExport.clientName,
+              address: docForExport.clientAddress || '-',
+              npwp: docForExport.clientNpwp || '',
+            },
+            items: docForExport.items.map((it) => ({
+              description: it.description,
+              qty: it.qty,
+              unit: it.unit || 'Pcs',
+              unitPrice: it.unitPrice,
+              notes: it.notes || '',
+            })),
+            ppnRate: docForExport.ppnAmount > 0 ? 11 : 0,
+            salesDiscount: docForExport.salesDiscount,
+            subtotal: docForExport.subtotal,
+            dppNilaiLain: docForExport.dppNilaiLain,
+            ppnAmount: docForExport.ppnAmount,
+            grandTotal: docForExport.grandTotal,
+            terbilang: docForExport.terbilang,
+            penawaranMeta: docForExport.penawaranMeta,
+          });
+
+          // 1. Kirim file PDF resmi (try/catch terpisah)
           try {
-            const { generateOfficialA4Pdf, toOfficialDocPayload } = await import(
-              '@/lib/unifiedPdfGenerator'
-            );
-            const officialPayload = await toOfficialDocPayload({
-              docType: docForPdf.docType,
-              docNumber: docForPdf.docNumber,
-              docDate: docForPdf.docDate,
-              poNumber: docForPdf.poNumber,
-              poDate: docForPdf.poDate,
-              client: {
-                name: docForPdf.clientName,
-                address: docForPdf.clientAddress || '-',
-                npwp: docForPdf.clientNpwp || '',
-              },
-              items: docForPdf.items.map((it) => ({
-                description: it.description,
-                qty: it.qty,
-                unit: it.unit || 'Pcs',
-                unitPrice: it.unitPrice,
-                notes: it.notes || '',
-              })),
-              ppnRate: docForPdf.ppnAmount > 0 ? 11 : 0,
-              salesDiscount: docForPdf.salesDiscount,
-              subtotal: docForPdf.subtotal,
-              dppNilaiLain: docForPdf.dppNilaiLain,
-              ppnAmount: docForPdf.ppnAmount,
-              grandTotal: docForPdf.grandTotal,
-              terbilang: docForPdf.terbilang,
-              penawaranMeta: docForPdf.penawaranMeta,
-            });
             const pdfBytes = await generateOfficialA4Pdf(officialPayload);
             await db.attachApprovedPdfUrl(draftId, pdfBytes);
-            await db.upsertSession(chatId, user.id, 'idle', 'start', {});
             const pdfSent = await sendApprovedPdf(
               chatId,
               pdfBytes,
-              `${docForPdf.docNumber.replace(/\//g, '-')}.pdf`,
+              `${baseFileName}.pdf`,
               approvedCaption
             );
             if (!pdfSent) {
@@ -337,12 +371,30 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             }
           } catch (pdfErr: any) {
             console.error('Gagal membuat/mengirim PDF:', pdfErr);
-            await db.upsertSession(chatId, user.id, 'idle', 'start', {});
             await sendMessage(
               chatId,
               `${approvedCaption}\n\n⚠️ Terjadi error saat membuat/mengirim PDF: ${esc(pdfErr?.message || 'kesalahan tidak diketahui')}`
             );
           }
+
+          // 2. Kirim file Excel (.xlsx) resmi (try/catch terpisah agar tidak saling memblokir)
+          try {
+            const { generateOfficialExcelBytes } = await import('@/lib/unifiedExcelGenerator');
+            const excelBytes = generateOfficialExcelBytes(officialPayload);
+            await sendApprovedExcel(
+              chatId,
+              excelBytes,
+              `${baseFileName}.xlsx`,
+              `📊 File Excel (<code>${esc(docForExport.docNumber)}.xlsx</code>)`
+            );
+          } catch (xlsErr: any) {
+            console.error('Gagal membuat/mengirim Excel:', xlsErr);
+            await sendMessage(
+              chatId,
+              `⚠️ File Excel gagal dikirim: ${esc(xlsErr?.message || 'kesalahan tidak diketahui')}`
+            );
+          }
+
           return Response.json({ ok: true });
         }
 
@@ -388,8 +440,55 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         return Response.json({ ok: true });
       }
 
-      // Pesan Teks, Voice Note / Audio, & Perintah Slash
-      if (!rawText && !voiceMedia) return Response.json({ ok: true });
+      // Pesan Teks, Lampiran PO (PDF/Foto/Excel), Voice Note / Audio, & Perintah Slash
+      if (!rawText && !voiceMedia && !poAttachment) return Response.json({ ok: true });
+
+      if (poAttachment) {
+        const declaredSize = Number(poAttachment.file_size || 0);
+        if (declaredSize > 4 * 1024 * 1024) {
+          await sendMessage(chatId, '⚠️ Ukuran berkas PO melebihi batas maksimal 4 MB.');
+          return Response.json({ ok: true }, { status: 200 });
+        }
+
+        const downloaded = await downloadTelegramFileBytes(
+          String(poAttachment.file_id),
+          bestPhoto ? 'image/jpeg' : docMedia?.mime_type,
+          bestPhoto ? 'po-photo.jpg' : docMedia?.file_name
+        );
+        const model = await db.getAiModel();
+        const { extractPurchaseOrderFromBytes } = await import('@/lib/poExtractor');
+        const poData = await extractPurchaseOrderFromBytes({
+          bytes: downloaded.bytes,
+          mimeType: downloaded.mimeType,
+          filename: downloaded.filename,
+          model,
+        });
+
+        await db.upsertSession(chatId, user.id, 'po_extracted', 'choose_doc', { poData });
+        const itemPreview = poData.items
+          .slice(0, 10)
+          .map(
+            (it, idx) =>
+              `${idx + 1}. ${esc(it.description)} (${it.qty} ${esc(it.unit)})${it.unitPrice > 0 ? ` @ ${fmtRp(it.unitPrice)}` : ''}`
+          )
+          .join('\n');
+
+        await sendMessage(
+          chatId,
+          `📋 <b>Purchase Order Berhasil Dibaca!</b>\n\n🏢 Klien: <b>${esc(poData.clientName)}</b>\n📍 Alamat: ${esc(poData.clientAddress)}\n🔢 No. PO: <code>${esc(poData.poNumber || '-')}</code>\n📅 Tgl. PO: ${esc(poData.poDate || '-')}\n\n<b>Daftar Barang (${poData.items.length} item):</b>\n${itemPreview}\n\nPilih dokumen yang ingin dibuat dari PO ini:`,
+          [
+            [
+              { text: '🧾 Buat Invoice', callback_data: 'po_create:invoice' },
+              { text: '🚚 Buat Surat Jalan', callback_data: 'po_create:surat_jalan' },
+            ],
+            [
+              { text: '📄 Buat Penawaran', callback_data: 'po_create:penawaran' },
+              { text: '❌ Batal', callback_data: 'cancel' },
+            ],
+          ]
+        );
+        return Response.json({ ok: true }, { status: 200 });
+      }
 
       if (voiceMedia) {
         const declaredSize = Number(voiceMedia.file_size || 0);
@@ -565,6 +664,9 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 interface DraftInput {
   docType: DocType;
   clientName: string;
+  clientAddress?: string;
+  poNumber?: string;
+  poDate?: string;
   items: { description: string; qty: number; unit?: string; unitPrice: number; notes?: string }[];
   calc: ReturnType<typeof calculateInvoice>;
   extraLines?: string[];
@@ -617,6 +719,9 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
   const draft = await db.createDraftDocument({
     docType: input.docType,
     clientName: input.clientName,
+    clientAddress: input.clientAddress,
+    poNumber: input.poNumber,
+    poDate: input.poDate,
     items: input.items,
     ...input.calc,
     createdBy: user.id,
@@ -634,15 +739,17 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
   const doc = draft.renderPayload;
   const isSj = input.docType === 'surat_jalan';
   const buttons: InlineButton[][] = [
-    [{ text: '✅ Approve, Simpan ke Web & Kirim PDF', callback_data: `approve:${draft.id}` }],
+    [{ text: '✅ Approve, Simpan & Kirim PDF + Excel', callback_data: `approve:${draft.id}` }],
     [{ text: '🗑️ Batalkan Draft', callback_data: 'cancel' }],
   ];
   const extra = (input.extraLines || []).filter(Boolean).map(esc);
 
   const caption =
-    `🖼️ <b>Preview Dokumen (Draft)</b>\nNo: <code>${esc(draft.docNumber)}</code>\nKlien: ${esc(input.clientName)}` +
+    `🖼️ <b>Preview Dokumen (Draft)</b>\nNo: <code>${esc(draft.docNumber)}</code>\nKlien: ${esc(doc.clientName)}` +
+    (doc.clientAddress && doc.clientAddress !== '-' ? `\nAlamat: ${esc(doc.clientAddress)}` : '') +
+    (doc.poNumber ? `\nPO: <code>${esc(doc.poNumber)}</code>` : '') +
     (isSj ? '' : `\nTotal: <b>${fmtRp(doc.grandTotal)}</b>`) +
-    `\n\n<i>Dokumen masuk ke Web dan dibuatkan PDF setelah Anda menekan Approve.</i>`;
+    `\n\n<i>Dokumen masuk ke Web dan dikirim dalam PDF + Excel setelah Anda menekan Approve.</i>`;
 
   let photoSent = false;
   try {

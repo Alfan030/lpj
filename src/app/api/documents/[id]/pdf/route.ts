@@ -57,14 +57,11 @@ function getStorageSupabase() {
 }
 
 function buildPdfFilename(payload: UnifiedDocumentPayload): string {
-  const prefix =
-    payload.docType === 'surat_jalan'
-      ? 'SuratJalan'
-      : payload.docType === 'penawaran'
-      ? 'SuratPenawaran'
-      : 'Invoice';
-  const safeNo = (payload.docNumber || 'Dokumen').replace(/[^a-zA-Z0-9_-]/g, '_');
-  return `${prefix}-${safeNo}.pdf`;
+  const safeNo = (payload.docNumber || 'Dokumen')
+    .trim()
+    .replace(/[\/\\]+/g, '-')
+    .replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${safeNo}.pdf`;
 }
 
 export async function GET(

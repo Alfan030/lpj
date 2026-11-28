@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useStore, Client } from '@/store/useStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,26 +9,48 @@ import { DynamicInvoiceTable, InvoiceItem } from '@/components/forms/DynamicInvo
 import { InvoiceA4Template } from '@/components/templates/InvoiceA4Template';
 import { AutoScalePreview } from '@/components/AutoScalePreview';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
-import { archivePdfForDocId, downloadDraftPdf } from '@/lib/downloadUnifiedPdf';
-import { Download, FileText, Save, Loader2, Printer, Eye, Edit3 } from 'lucide-react';
+import { matchClientInList } from '@/lib/clientLookup';
+import {
+  archivePdfForDocId,
+  downloadDraftExcel,
+  downloadDraftPdf,
+  uploadPoFileForExtract,
+} from '@/lib/downloadUnifiedPdf';
+import {
+  Download,
+  FileSpreadsheet,
+  FileText,
+  FileUp,
+  Save,
+  Loader2,
+  Printer,
+  Eye,
+  Edit3,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function InvoicePage() {
   const kopUrl = useStore((state) => state.kopUrl);
   const ttdUrl = useStore((state) => state.ttdUrl);
+  const clients = useStore((state) => state.clients);
   const fetchClients = useStore((state) => state.fetchClients);
+  const addClient = useStore((state) => state.addClient);
   const fetchCompanySettings = useStore((state) => state.fetchCompanySettings);
   const saveDocument = useStore((state) => state.saveDocument);
   const getNextDocumentNumber = useStore((state) => state.getNextDocumentNumber);
 
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [clientAddress, setClientAddress] = useState('');
+  const [clientNpwp, setClientNpwp] = useState('');
   const [invoiceNo, setInvoiceNo] = useState('');
   const [poNumber, setPoNumber] = useState('');
   const [poDate, setPoDate] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [kategoriAkun, setKategoriAkun] = useState('4-1002');
   const [saving, setSaving] = useState(false);
+  const [importingPo, setImportingPo] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const poFileInputRef = useRef<HTMLInputElement>(null);
 
   const [items, setItems] = useState<InvoiceItem[]>([
     { id: '1', nama: '', qty: 1, satuan: 'Pcs', harga: 0, diskon: 0 },
@@ -48,9 +70,70 @@ export default function InvoicePage() {
 
   useEffect(() => {
     if (selectedClient) {
+      setClientAddress(selectedClient.alamat || '');
+      setClientNpwp(selectedClient.npwp || '');
       getNextDocumentNumber('Invoice', selectedClient.nama).then(setInvoiceNo);
     }
   }, [selectedClient, getNextDocumentNumber]);
+
+  const effectiveClient: Client | null = selectedClient
+    ? {
+        ...selectedClient,
+        alamat: clientAddress || selectedClient.alamat || '',
+        npwp: clientNpwp || selectedClient.npwp || '',
+      }
+    : null;
+
+  const handleImportPoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportingPo(true);
+    const toastId = toast.loading('Membaca & mengekstrak data Purchase Order...');
+    try {
+      const po = await uploadPoFileForExtract(file);
+      let matched =
+        (po.clientId ? clients.find((c) => Number(c.id) === Number(po.clientId)) : null) ||
+        matchClientInList(po.clientName, clients);
+
+      if (!matched && po.clientName) {
+        matched = await addClient({
+          nama: po.clientName,
+          alamat: po.clientAddress && po.clientAddress !== '-' ? po.clientAddress : '-',
+          npwp: po.clientNpwp || '',
+        });
+      }
+
+      if (matched) {
+        setSelectedClient(matched);
+        setClientAddress(
+          po.clientAddress && po.clientAddress !== '-' ? po.clientAddress : matched.alamat || ''
+        );
+        setClientNpwp(po.clientNpwp || matched.npwp || '');
+      }
+      if (po.poNumber) setPoNumber(po.poNumber);
+      if (po.poDate) setPoDate(po.poDate);
+      if (po.items.length > 0) {
+        setItems(
+          po.items.map((it, idx) => ({
+            id: String(Date.now() + idx),
+            nama: it.description,
+            qty: it.qty,
+            satuan: it.unit || 'Pcs',
+            harga: it.unitPrice || 0,
+            diskon: 0,
+          }))
+        );
+      }
+      toast.success(`PO ${po.poNumber || po.clientName} berhasil diekstrak (${po.items.length} item).`, {
+        id: toastId,
+      });
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mengimpor berkas PO.', { id: toastId });
+    } finally {
+      setImportingPo(false);
+      if (e.target) e.target.value = '';
+    }
+  };
 
   if (!mounted) return null;
 
@@ -127,6 +210,37 @@ export default function InvoicePage() {
     }
   };
 
+  const buildCurrentPayload = () => ({
+    docType: 'invoice' as const,
+    docNumber: invoiceNo,
+    docDate: date,
+    poNumber: poNumber || null,
+    poDate: poDate || null,
+    client: {
+      name: effectiveClient?.nama || 'Klien',
+      address: effectiveClient?.alamat || '-',
+      npwp: effectiveClient?.npwp || '',
+    },
+    items: items
+      .filter((i) => i.nama.trim())
+      .map((i) => ({
+        description: i.nama,
+        qty: i.qty,
+        unit: i.satuan || 'Pcs',
+        unitPrice: i.harga,
+        itemDiscount: i.diskon,
+        isLuxuryGoods: i.isLuxuryGoods || ppnRate === 12,
+      })),
+    ppnRate,
+    salesDiscount,
+    downPaymentOrDeduction: globalDiscount,
+    subtotal: calc.subtotal,
+    dppNilaiLain: calc.dppNilaiLain,
+    ppnAmount: calc.ppnAmount,
+    grandTotal: calc.grandTotal,
+    terbilang: calc.terbilang,
+  });
+
   const handleDownloadPDF = async () => {
     if (!selectedClient) {
       toast.error('Pilih klien tujuan terlebih dahulu.');
@@ -137,43 +251,34 @@ export default function InvoicePage() {
 
     try {
       await downloadDraftPdf(
-        {
-          docType: 'invoice',
-          docNumber: invoiceNo,
-          docDate: date,
-          poNumber: poNumber || null,
-          poDate: poDate || null,
-          client: {
-            name: selectedClient.nama,
-            address: selectedClient.alamat || '-',
-            npwp: selectedClient.npwp || '',
-          },
-          items: items
-            .filter((i) => i.nama.trim())
-            .map((i) => ({
-              description: i.nama,
-              qty: i.qty,
-              unit: i.satuan || 'Pcs',
-              unitPrice: i.harga,
-              itemDiscount: i.diskon,
-              isLuxuryGoods: i.isLuxuryGoods || ppnRate === 12,
-            })),
-          ppnRate,
-          salesDiscount,
-          downPaymentOrDeduction: globalDiscount,
-          subtotal: calc.subtotal,
-          dppNilaiLain: calc.dppNilaiLain,
-          ppnAmount: calc.ppnAmount,
-          grandTotal: calc.grandTotal,
-          terbilang: calc.terbilang,
-        },
-        `Invoice-${invoiceNo.replace(/\//g, '_')}.pdf`
+        buildCurrentPayload(),
+        `${invoiceNo.replace(/\//g, '-')}.pdf`
       );
 
       toast.success('Berkas PDF Invoice berhasil diunduh.');
     } catch (err) {
       console.error('PDF generation error:', err);
       toast.error('Gagal membuat PDF: ' + (err instanceof Error ? err.message : String(err)));
+    }
+  };
+
+  const handleDownloadExcel = async () => {
+    if (!selectedClient) {
+      toast.error('Pilih klien tujuan terlebih dahulu.');
+      return;
+    }
+
+    toast.info('Menyiapkan berkas Excel Invoice...');
+
+    try {
+      await downloadDraftExcel(
+        buildCurrentPayload(),
+        `${invoiceNo.replace(/\//g, '-')}.xlsx`
+      );
+      toast.success('Berkas Excel Invoice berhasil diunduh.');
+    } catch (err) {
+      console.error('Excel generation error:', err);
+      toast.error('Gagal membuat Excel: ' + (err instanceof Error ? err.message : String(err)));
     }
   };
 
@@ -225,6 +330,26 @@ export default function InvoicePage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <input
+            ref={poFileInputRef}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv"
+            className="hidden"
+            onChange={handleImportPoFile}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            disabled={importingPo}
+            onClick={() => poFileInputRef.current?.click()}
+          >
+            {importingPo ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileUp className="w-4 h-4 text-primary" aria-hidden="true" />
+            )}
+            Impor PO (PDF/JPG/Excel)
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -243,6 +368,9 @@ export default function InvoicePage() {
           </Button>
           <Button type="button" onClick={handlePrint} variant="outline">
             <Printer className="w-4 h-4" aria-hidden="true" /> Cetak
+          </Button>
+          <Button type="button" variant="outline" onClick={handleDownloadExcel}>
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" aria-hidden="true" /> Unduh Excel (.xlsx)
           </Button>
           <Button type="button" onClick={handleDownloadPDF}>
             <Download className="w-4 h-4" aria-hidden="true" /> Unduh PDF
@@ -345,6 +473,29 @@ export default function InvoicePage() {
                 onChange={setSelectedClient}
               />
             </div>
+            <div className="space-y-1.5">
+              <label htmlFor="inv-client-addr" className="block text-sm font-medium text-foreground">
+                Alamat Klien (Otomatis dari Database)
+              </label>
+              <Input
+                id="inv-client-addr"
+                value={clientAddress}
+                onChange={(e) => setClientAddress(e.target.value)}
+                placeholder="Terisi otomatis saat memilih klien"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="inv-client-npwp" className="block text-sm font-medium text-foreground">
+                NPWP Klien (Otomatis)
+              </label>
+              <Input
+                id="inv-client-npwp"
+                value={clientNpwp}
+                onChange={(e) => setClientNpwp(e.target.value)}
+                placeholder="Terisi otomatis bila tersedia"
+                className="font-mono"
+              />
+            </div>
             <div className="space-y-1.5 sm:col-span-2">
               <label htmlFor="inv-akun" className="block text-sm font-medium text-foreground">
                 Akun Pendapatan (Jurnal Saat Lunas)
@@ -387,7 +538,7 @@ export default function InvoicePage() {
           <AutoScalePreview documentWidthPx={794} documentHeightPx={1123}>
             <div className="shadow-md ring-1 ring-black/10">
               <InvoiceA4Template
-                client={selectedClient}
+                client={effectiveClient}
                 items={items}
                 ppnRate={ppnRate}
                 invoiceNo={invoiceNo}

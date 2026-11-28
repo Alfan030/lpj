@@ -9,8 +9,21 @@ import { DynamicInvoiceTable, InvoiceItem } from '@/components/forms/DynamicInvo
 import { SuratPenawaranA4Template } from '@/components/templates/SuratPenawaranA4Template';
 import { AutoScalePreview } from '@/components/AutoScalePreview';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
-import { archivePdfForDocId, downloadDraftPdf } from '@/lib/downloadUnifiedPdf';
-import { Download, Save, Loader2, Printer, FileCheck2, Eye, Edit3 } from 'lucide-react';
+import {
+  archivePdfForDocId,
+  downloadDraftExcel,
+  downloadDraftPdf,
+} from '@/lib/downloadUnifiedPdf';
+import {
+  Download,
+  FileSpreadsheet,
+  Save,
+  Loader2,
+  Printer,
+  FileCheck2,
+  Eye,
+  Edit3,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function SuratPenawaranPage() {
@@ -22,6 +35,8 @@ export default function SuratPenawaranPage() {
   const getNextDocumentNumber = useStore((state) => state.getNextDocumentNumber);
 
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [clientAddress, setClientAddress] = useState('');
+  const [clientNpwp, setClientNpwp] = useState('');
   const [suratNo, setSuratNo] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
 
@@ -52,9 +67,19 @@ export default function SuratPenawaranPage() {
 
   useEffect(() => {
     if (selectedClient) {
+      setClientAddress(selectedClient.alamat || '');
+      setClientNpwp(selectedClient.npwp || '');
       getNextDocumentNumber('Surat Penawaran', selectedClient.nama).then(setSuratNo);
     }
   }, [selectedClient, getNextDocumentNumber]);
+
+  const effectiveClient: Client | null = selectedClient
+    ? {
+        ...selectedClient,
+        alamat: clientAddress || selectedClient.alamat || '',
+        npwp: clientNpwp || selectedClient.npwp || '',
+      }
+    : null;
 
   if (!mounted) return null;
 
@@ -126,6 +151,41 @@ export default function SuratPenawaranPage() {
     }
   };
 
+  const buildCurrentPayload = () => ({
+    docType: 'penawaran' as const,
+    docNumber: suratNo,
+    docDate: date,
+    client: {
+      name: effectiveClient?.nama || 'Klien',
+      address: effectiveClient?.alamat || '-',
+      npwp: effectiveClient?.npwp || '',
+    },
+    items: items
+      .filter((i) => i.nama.trim())
+      .map((i) => ({
+        description: i.nama,
+        qty: i.qty,
+        unit: i.satuan || 'Pcs',
+        unitPrice: i.harga || 0,
+        itemDiscount: i.diskon || 0,
+        isLuxuryGoods: ppnRate === 12,
+      })),
+    ppnRate,
+    subtotal: calc.dppKomersial,
+    dppNilaiLain: calc.dppNilaiLain,
+    ppnAmount: calc.ppnAmount,
+    grandTotal: calc.grandTotal,
+    terbilang: calc.terbilang,
+    penawaranMeta: {
+      lampiran,
+      hal,
+      syaratPenyerahan,
+      waktuPengiriman,
+      offerValidity,
+      pembayaran,
+    },
+  });
+
   const handleDownloadPDF = async () => {
     if (!selectedClient) {
       toast.error('Pilih klien tujuan terlebih dahulu.');
@@ -136,47 +196,34 @@ export default function SuratPenawaranPage() {
 
     try {
       await downloadDraftPdf(
-        {
-          docType: 'penawaran',
-          docNumber: suratNo,
-          docDate: date,
-          client: {
-            name: selectedClient.nama,
-            address: selectedClient.alamat || '-',
-            npwp: selectedClient.npwp || '',
-          },
-          items: items
-            .filter((i) => i.nama.trim())
-            .map((i) => ({
-              description: i.nama,
-              qty: i.qty,
-              unit: i.satuan || 'Pcs',
-              unitPrice: i.harga || 0,
-              itemDiscount: i.diskon || 0,
-              isLuxuryGoods: ppnRate === 12,
-            })),
-          ppnRate,
-          subtotal: calc.dppKomersial,
-          dppNilaiLain: calc.dppNilaiLain,
-          ppnAmount: calc.ppnAmount,
-          grandTotal: calc.grandTotal,
-          terbilang: calc.terbilang,
-          penawaranMeta: {
-            lampiran,
-            hal,
-            syaratPenyerahan,
-            waktuPengiriman,
-            offerValidity,
-            pembayaran,
-          },
-        },
-        `SuratPenawaran-${suratNo.replace(/\//g, '_')}.pdf`
+        buildCurrentPayload(),
+        `${suratNo.replace(/\//g, '-')}.pdf`
       );
 
       toast.success('Berkas PDF Surat Penawaran berhasil diunduh.');
     } catch (err) {
       console.error('PDF generation error:', err);
       toast.error('Gagal membuat PDF: ' + (err instanceof Error ? err.message : String(err)));
+    }
+  };
+
+  const handleDownloadExcel = async () => {
+    if (!selectedClient) {
+      toast.error('Pilih klien tujuan terlebih dahulu.');
+      return;
+    }
+
+    toast.info('Menyiapkan berkas Excel Surat Penawaran...');
+
+    try {
+      await downloadDraftExcel(
+        buildCurrentPayload(),
+        `${suratNo.replace(/\//g, '-')}.xlsx`
+      );
+      toast.success('Berkas Excel Surat Penawaran berhasil diunduh.');
+    } catch (err) {
+      console.error('Excel generation error:', err);
+      toast.error('Gagal membuat Excel: ' + (err instanceof Error ? err.message : String(err)));
     }
   };
 
@@ -249,6 +296,9 @@ export default function SuratPenawaranPage() {
           </Button>
           <Button type="button" onClick={handlePrint} variant="outline">
             <Printer className="w-4 h-4" aria-hidden="true" /> Cetak
+          </Button>
+          <Button type="button" variant="outline" onClick={handleDownloadExcel}>
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" aria-hidden="true" /> Unduh Excel (.xlsx)
           </Button>
           <Button type="button" onClick={handleDownloadPDF}>
             <Download className="w-4 h-4" aria-hidden="true" /> Unduh PDF
@@ -325,6 +375,17 @@ export default function SuratPenawaranPage() {
                 id="sph-client"
                 value={selectedClient ? String(selectedClient.id) : undefined}
                 onChange={setSelectedClient}
+              />
+            </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <label htmlFor="sph-client-addr" className="block text-sm font-medium text-foreground">
+                Alamat Klien (Otomatis dari Database)
+              </label>
+              <Input
+                id="sph-client-addr"
+                value={clientAddress}
+                onChange={(e) => setClientAddress(e.target.value)}
+                placeholder="Terisi otomatis saat memilih klien"
               />
             </div>
             <div className="space-y-1.5">
@@ -417,7 +478,7 @@ export default function SuratPenawaranPage() {
           <AutoScalePreview documentWidthPx={794} documentHeightPx={1123}>
             <div className="shadow-md ring-1 ring-black/10">
               <SuratPenawaranA4Template
-                client={selectedClient}
+                client={effectiveClient}
                 items={items}
                 suratNo={suratNo}
                 date={date && !isNaN(new Date(date).getTime()) ? new Date(date) : new Date()}

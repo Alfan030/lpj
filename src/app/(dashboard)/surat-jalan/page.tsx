@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useStore, Client } from '@/store/useStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,21 +8,41 @@ import { ClientSelector } from '@/components/forms/ClientSelector';
 import { SuratJalanTable, SuratJalanItem } from '@/components/forms/SuratJalanTable';
 import { SuratJalanA4Template } from '@/components/templates/SuratJalanA4Template';
 import { AutoScalePreview } from '@/components/AutoScalePreview';
-import { archivePdfForDocId, downloadDraftPdf } from '@/lib/downloadUnifiedPdf';
-import { Download, Truck, Save, Loader2, Printer, FileText, Eye, Edit3 } from 'lucide-react';
+import { matchClientInList } from '@/lib/clientLookup';
+import {
+  archivePdfForDocId,
+  downloadDraftExcel,
+  downloadDraftPdf,
+  uploadPoFileForExtract,
+} from '@/lib/downloadUnifiedPdf';
+import {
+  Download,
+  FileSpreadsheet,
+  FileUp,
+  Truck,
+  Save,
+  Loader2,
+  Printer,
+  FileText,
+  Eye,
+  Edit3,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 
 export default function SuratJalanPage() {
   const kopUrl = useStore((state) => state.kopUrl);
   const ttdUrl = useStore((state) => state.ttdUrl);
+  const clients = useStore((state) => state.clients);
   const fetchClients = useStore((state) => state.fetchClients);
+  const addClient = useStore((state) => state.addClient);
   const fetchProducts = useStore((state) => state.fetchProducts);
   const fetchCompanySettings = useStore((state) => state.fetchCompanySettings);
   const saveDocument = useStore((state) => state.saveDocument);
   const getNextDocumentNumber = useStore((state) => state.getNextDocumentNumber);
 
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [clientAddress, setClientAddress] = useState('');
   const [suratNo, setSuratNo] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [poNumber, setPoNumber] = useState('');
@@ -30,7 +50,9 @@ export default function SuratJalanPage() {
   const [pengirim] = useState('M. Soleh');
   const [penerima, setPenerima] = useState('');
   const [saving, setSaving] = useState(false);
+  const [importingPo, setImportingPo] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const poFileInputRef = useRef<HTMLInputElement>(null);
 
   const [items, setItems] = useState<SuratJalanItem[]>([
     { id: '1', nama: '', qty: 1, satuan: 'Pcs', keterangan: '' },
@@ -71,9 +93,66 @@ export default function SuratJalanPage() {
 
   useEffect(() => {
     if (selectedClient) {
+      setClientAddress(selectedClient.alamat || '');
       getNextDocumentNumber('Surat Jalan', selectedClient.nama).then(setSuratNo);
     }
   }, [selectedClient, getNextDocumentNumber]);
+
+  const effectiveClient: Client | null = selectedClient
+    ? {
+        ...selectedClient,
+        alamat: clientAddress || selectedClient.alamat || '',
+      }
+    : null;
+
+  const handleImportPoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportingPo(true);
+    const toastId = toast.loading('Membaca & mengekstrak data Purchase Order...');
+    try {
+      const po = await uploadPoFileForExtract(file);
+      let matched =
+        (po.clientId ? clients.find((c) => Number(c.id) === Number(po.clientId)) : null) ||
+        matchClientInList(po.clientName, clients);
+
+      if (!matched && po.clientName) {
+        matched = await addClient({
+          nama: po.clientName,
+          alamat: po.clientAddress && po.clientAddress !== '-' ? po.clientAddress : '-',
+          npwp: po.clientNpwp || '',
+        });
+      }
+
+      if (matched) {
+        setSelectedClient(matched);
+        setClientAddress(
+          po.clientAddress && po.clientAddress !== '-' ? po.clientAddress : matched.alamat || ''
+        );
+      }
+      if (po.poNumber) setPoNumber(po.poNumber);
+      if (po.poDate) setPoDate(po.poDate);
+      if (po.items.length > 0) {
+        setItems(
+          po.items.map((it, idx) => ({
+            id: String(Date.now() + idx),
+            nama: it.description,
+            qty: it.qty,
+            satuan: it.unit || 'Pcs',
+            keterangan: '',
+          }))
+        );
+      }
+      toast.success(`PO ${po.poNumber || po.clientName} berhasil diekstrak (${po.items.length} item).`, {
+        id: toastId,
+      });
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mengimpor berkas PO.', { id: toastId });
+    } finally {
+      setImportingPo(false);
+      if (e.target) e.target.value = '';
+    }
+  };
 
   if (!mounted) return null;
 
@@ -144,6 +223,32 @@ export default function SuratJalanPage() {
     }
   };
 
+  const buildCurrentPayload = () => ({
+    docType: 'surat_jalan' as const,
+    docNumber: suratNo,
+    docDate: date,
+    poNumber: poNumber || null,
+    poDate: poDate || null,
+    client: {
+      name: effectiveClient?.nama || 'Klien',
+      address: effectiveClient?.alamat || '-',
+      npwp: effectiveClient?.npwp || '',
+    },
+    items: items
+      .filter((i) => i.nama.trim())
+      .map((i) => ({
+        description: i.nama,
+        qty: i.qty,
+        unit: i.satuan || 'Pcs',
+        unitPrice: 0,
+        notes: i.keterangan || '',
+      })),
+    suratJalanMeta: {
+      pengirim,
+      penerima: penerima || effectiveClient?.nama || '',
+    },
+  });
+
   const handleDownloadPDF = async () => {
     if (!selectedClient) {
       toast.error('Pilih klien tujuan terlebih dahulu.');
@@ -154,38 +259,34 @@ export default function SuratJalanPage() {
 
     try {
       await downloadDraftPdf(
-        {
-          docType: 'surat_jalan',
-          docNumber: suratNo,
-          docDate: date,
-          poNumber: poNumber || null,
-          poDate: poDate || null,
-          client: {
-            name: selectedClient.nama,
-            address: selectedClient.alamat || '-',
-            npwp: selectedClient.npwp || '',
-          },
-          items: items
-            .filter((i) => i.nama.trim())
-            .map((i) => ({
-              description: i.nama,
-              qty: i.qty,
-              unit: i.satuan || 'Pcs',
-              unitPrice: 0,
-              notes: i.keterangan || '',
-            })),
-          suratJalanMeta: {
-            pengirim,
-            penerima: penerima || selectedClient.nama,
-          },
-        },
-        `SuratJalan-${suratNo.replace(/\//g, '_')}.pdf`
+        buildCurrentPayload(),
+        `${suratNo.replace(/\//g, '-')}.pdf`
       );
 
       toast.success('Berkas PDF Surat Jalan berhasil diunduh.');
     } catch (err) {
       console.error('PDF generation error:', err);
       toast.error('Gagal membuat PDF: ' + (err instanceof Error ? err.message : String(err)));
+    }
+  };
+
+  const handleDownloadExcel = async () => {
+    if (!selectedClient) {
+      toast.error('Pilih klien tujuan terlebih dahulu.');
+      return;
+    }
+
+    toast.info('Menyiapkan berkas Excel Surat Jalan...');
+
+    try {
+      await downloadDraftExcel(
+        buildCurrentPayload(),
+        `${suratNo.replace(/\//g, '-')}.xlsx`
+      );
+      toast.success('Berkas Excel Surat Jalan berhasil diunduh.');
+    } catch (err) {
+      console.error('Excel generation error:', err);
+      toast.error('Gagal membuat Excel: ' + (err instanceof Error ? err.message : String(err)));
     }
   };
 
@@ -240,6 +341,26 @@ export default function SuratJalanPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <input
+            ref={poFileInputRef}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv"
+            className="hidden"
+            onChange={handleImportPoFile}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            disabled={importingPo}
+            onClick={() => poFileInputRef.current?.click()}
+          >
+            {importingPo ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileUp className="w-4 h-4 text-primary" aria-hidden="true" />
+            )}
+            Impor PO (PDF/JPG/Excel)
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -258,6 +379,9 @@ export default function SuratJalanPage() {
           </Button>
           <Button type="button" onClick={handlePrint} variant="outline">
             <Printer className="w-4 h-4" aria-hidden="true" /> Cetak
+          </Button>
+          <Button type="button" variant="outline" onClick={handleDownloadExcel}>
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" aria-hidden="true" /> Unduh Excel (.xlsx)
           </Button>
           <Button type="button" onClick={handleDownloadPDF}>
             <Download className="w-4 h-4" aria-hidden="true" /> Unduh PDF
@@ -395,6 +519,17 @@ export default function SuratJalanPage() {
                 onChange={setSelectedClient}
               />
             </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <label htmlFor="sj-client-addr" className="block text-sm font-medium text-foreground">
+                Alamat Pengiriman Klien (Otomatis dari Database)
+              </label>
+              <Input
+                id="sj-client-addr"
+                value={clientAddress}
+                onChange={(e) => setClientAddress(e.target.value)}
+                placeholder="Terisi otomatis saat memilih klien"
+              />
+            </div>
             <div className="space-y-1.5">
               <label htmlFor="sj-po-no" className="block text-sm font-medium text-foreground">
                 Nomor PO (Opsional)
@@ -448,7 +583,7 @@ export default function SuratJalanPage() {
           <AutoScalePreview documentWidthPx={907} documentHeightPx={529}>
             <div className="shadow-md ring-1 ring-black/10">
               <SuratJalanA4Template
-                client={selectedClient}
+                client={effectiveClient}
                 items={items}
                 suratNo={suratNo}
                 date={date && !isNaN(new Date(date).getTime()) ? new Date(date) : new Date()}
