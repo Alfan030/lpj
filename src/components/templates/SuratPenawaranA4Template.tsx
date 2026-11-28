@@ -3,6 +3,7 @@
 import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
+import { toSmartTitleCase } from '@/lib/docNumbering';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import '@/styles/a4-official-print.css';
@@ -24,6 +25,12 @@ interface SuratPenawaranA4TemplateProps {
   ttdUrl?: string | null;
 }
 
+const fmtRp2 = (n: number) =>
+  `Rp ${Math.round(n || 0).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
 export function SuratPenawaranA4Template({
   client,
   items,
@@ -31,8 +38,6 @@ export function SuratPenawaranA4Template({
   date,
   pengirim,
   ppnRate = 11,
-  lampiran,
-  hal,
   syaratPenyerahan,
   waktuPengiriman,
   offerValidity,
@@ -54,198 +59,172 @@ export function SuratPenawaranA4Template({
     ppnMode: (ppnRate === 12 ? 12 : ppnRate === 0 ? 0 : 11) as 0 | 11 | 12,
   });
 
+  const clientDisplay = client?.nama
+    ? toSmartTitleCase(client.nama).toUpperCase()
+    : 'NAMA KLIEN';
+  const clientAddr = client?.alamat ? toSmartTitleCase(client.alamat) : '-';
+  const phoneText = companySettings.phone || '085101423118 - 081333236454';
+  const emailText = companySettings.email || 'lontarpratamajaya@gmail.com';
+
+  const terms: [string, string][] = [
+    ['Syarat Pengiriman', syaratPenyerahan || 'Harga franco Surabaya'],
+    ['Waktu Pengiriman', waktuPengiriman || '1-2 Minggu'],
+    ['Pembayaran', pembayaran || '30 Hr'],
+    ['Batas Penawaran', offerValidity || '2 Minggu'],
+    ['Exclude', ppnRate > 0 ? `PPN ${ppnRate}%` : 'Non-PPN (0%)'],
+  ];
+
   return (
     <div
       id="surat-penawaran-a4-template"
-      className="lpj-a4-page bg-white text-black relative"
-      style={{
-        margin: '0 auto',
-      }}
+      className="lpj-a4-page bg-white text-[#0f172a]"
+      style={{ margin: '0 auto', fontFamily: 'Arial, Helvetica, sans-serif' }}
     >
-      <div className="flex items-start gap-4 mb-4 border-b-2 border-black pb-2">
+      {/* Kop Surat Resmi */}
+      <div className="flex items-start gap-3 border-b-[2px] border-[#0f172a] pb-2.5 mb-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/logo-lontar.png"
           alt={`Logo ${companySettings.company_name}`}
-          width={84}
-          height={79}
-          className="w-[84px] h-[79px] object-contain shrink-0"
+          width={64}
+          height={64}
+          className="w-16 h-16 object-contain shrink-0"
         />
-        <div className="flex flex-col pt-1">
-          <h2 className="text-2xl font-extrabold tracking-wide mb-1 uppercase" style={{ color: '#002B5B' }}>
-            {companySettings.company_name}
+        <div className="flex flex-col leading-snug" style={{ color: '#1c3b73' }}>
+          <h2 className="text-[21px] font-extrabold uppercase tracking-wide leading-tight">
+            {(companySettings.company_name || 'PT. LONTAR PRATAMA JAYA').toUpperCase()}
           </h2>
-          <p className="text-sm font-semibold text-slate-800">{companySettings.address}</p>
-          <p className="text-sm font-semibold text-slate-800">Telp. {companySettings.phone}</p>
-          <p className="text-sm font-semibold text-slate-800">E-mail : {companySettings.email}</p>
+          <p className="text-[11px]">
+            {companySettings.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya'}
+          </p>
+          <p className="text-[11px]">
+            {phoneText.startsWith('Telp') ? phoneText : `Telp. ${phoneText}`}
+          </p>
+          <p className="text-[11px]">
+            {emailText.startsWith('E-mail') ? emailText : `E-mail : ${emailText}`}
+          </p>
         </div>
       </div>
 
-      <div className="mb-6">
-        <h2 className="text-lg font-bold underline text-center">SURAT PENAWARAN</h2>
-        <div className="flex justify-between items-start mt-4 text-sm font-semibold">
-          <div>No : {suratNo || '-'}</div>
-          <div>Surabaya, {formattedDate}</div>
-        </div>
+      {/* Nomor & Tanggal */}
+      <div className="flex justify-between items-center text-[12px] mb-2">
+        <div>{suratNo || '-'}</div>
+        <div>Surabaya, {formattedDate}</div>
       </div>
 
-      <div className="flex justify-between items-start mb-6 text-sm">
-        <div className="w-1/2">
-          <p>Kepada Yth.</p>
-          <p className="font-bold">{client?.nama || 'NAMA KLIEN'}</p>
-          <div className="whitespace-pre-line mt-1">{client?.alamat || 'Alamat Klien'}</div>
-        </div>
-        <div className="w-1/3">
-          <table className="w-full">
-            <tbody>
-              <tr>
-                <td className="w-20 font-semibold italic">Lampiran</td>
-                <td>: {lampiran || '-'}</td>
-              </tr>
-              <tr>
-                <td className="font-semibold">Hal</td>
-                <td>: {hal || 'Penawaran Harga'}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      {/* Judul Tengah */}
+      <div className="text-center mb-3">
+        <h3 className="text-[16px] font-bold uppercase underline tracking-wide">
+          SURAT PENAWARAN
+        </h3>
       </div>
 
-      <div className="text-sm mb-2">
-        <p>Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :</p>
+      {/* Quote To */}
+      <div className="text-[12px] mb-3">
+        <p>Quote To :</p>
+        <p className="font-bold mt-0.5">{clientDisplay}</p>
+        <p className="text-[11px] mt-0.5 pb-1 border-b border-[#262e38] max-w-[260px]">
+          {clientAddr}
+        </p>
       </div>
 
+      <p className="text-[11.5px] mb-1.5">
+        Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :
+      </p>
+
+      {/* Tabel Fixed Height */}
       <div className="lpj-fixed-table-wrap">
-      <table className="w-full border-collapse border-2 border-black mb-1 text-sm">
-        <thead className="bg-gray-100 font-bold">
-          <tr>
-            <th className="border border-black p-1 w-8 text-center">NO</th>
-            <th className="border border-black p-1 w-16 text-center" colSpan={2}>
-              QTY
-            </th>
-            <th className="border border-black p-1 text-center">URAIAN</th>
-            <th className="border border-black p-1 w-32 text-center">HARGA SATUAN</th>
-            <th className="border border-black p-1 w-36 text-center">TOTAL HARGA</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item, index) => (
-            <tr key={item.id} className="align-top">
-              <td className="border border-black p-1 px-2 text-center">{index + 1}</td>
-              <td className="border-b border-black p-1 px-2 text-right border-r-0 w-8">{item.qty}</td>
-              <td className="border-b border-black border-r border-black p-1 px-1 text-left w-8">
-                {item.satuan}
-              </td>
-              <td className="border border-black p-1 px-2">{item.nama}</td>
-              <td className="border border-black p-1 px-2">
-                <div className="flex justify-between">
-                  <span>Rp</span>
-                  <span>{item.harga.toLocaleString('id-ID')}</span>
-                </div>
-              </td>
-              <td className="border border-black p-1 px-2">
-                <div className="flex justify-between">
-                  <span>Rp</span>
-                  <span>{Math.max(0, item.qty * item.harga - item.diskon).toLocaleString('id-ID')}</span>
-                </div>
-              </td>
+        <table className="w-full border-collapse text-[11.5px]">
+          <colgroup>
+            <col style={{ width: '36px' }} />
+            <col style={{ width: '42px' }} />
+            <col style={{ width: '48px' }} />
+            <col />
+            <col style={{ width: '118px' }} />
+            <col style={{ width: '118px' }} />
+          </colgroup>
+          <thead style={{ backgroundColor: '#d6e6f5' }}>
+            <tr className="font-bold text-center border-b border-[#262e38]">
+              <th className="border-r border-[#262e38] py-1.5">NO.</th>
+              <th colSpan={2} className="border-r border-[#262e38] py-1.5">
+                QTY
+              </th>
+              <th className="border-r border-[#262e38] py-1.5">URAIAN</th>
+              <th className="border-r border-[#262e38] py-1.5">HARGA SATUAN</th>
+              <th className="py-1.5">TOTAL HARGA</th>
             </tr>
+          </thead>
+          <tbody>
+            {items.map((item, idx) => {
+              const lineTotal = Math.max(0, item.qty * item.harga - (item.diskon || 0));
+              return (
+                <tr key={item.id} className="align-top h-6">
+                  <td className="border-r border-[#262e38] px-1 py-1 text-center">{idx + 1}</td>
+                  <td className="border-r border-[#262e38] px-1.5 py-1 text-center">{item.qty}</td>
+                  <td className="border-r border-[#262e38] px-1.5 py-1 text-center">
+                    {toSmartTitleCase(item.satuan || 'Pcs')}
+                  </td>
+                  <td className="border-r border-[#262e38] px-2 py-1">
+                    {item.nama ? toSmartTitleCase(item.nama) : ''}
+                  </td>
+                  <td className="border-r border-[#262e38] px-2 py-1 text-right whitespace-nowrap">
+                    {fmtRp2(item.harga)}
+                  </td>
+                  <td className="px-2 py-1 text-right whitespace-nowrap">{fmtRp2(lineTotal)}</td>
+                </tr>
+              );
+            })}
+            <tr className="lpj-filler-row">
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td>&nbsp;</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Baris Sub Total */}
+      <div className="flex border border-t-0 border-[#262e38] text-[12px]">
+        <div className="flex-1 px-4 py-1 text-right font-bold italic border-r border-[#262e38]">
+          Sub Total
+        </div>
+        <div className="w-[118px] px-2 py-1 text-right font-bold whitespace-nowrap">
+          {fmtRp2(calc.dppKomersial)}
+        </div>
+      </div>
+
+      {/* Kotak 5 Ketentuan + Tanda Tangan Pimpinan */}
+      <div className="border border-t-0 border-[#262e38] text-[11.5px] flex flex-col">
+        <div className="px-3 py-2.5 space-y-0.5 border-b border-[#262e38]">
+          {terms.map(([k, v]) => (
+            <div key={k} className="flex">
+              <span className="w-36">{k}</span>
+              <span>: {v}</span>
+            </div>
           ))}
-          <tr className="lpj-filler-row align-top">
-            <td className="border-x border-black border-b-2 border-black"></td>
-            <td className="border-b-2 border-black border-r-0"></td>
-            <td className="border-r border-black border-b-2 border-black"></td>
-            <td className="border-x border-black border-b-2 border-black"></td>
-            <td className="border-x border-black border-b-2 border-black"></td>
-            <td className="border-x border-black border-b-2 border-black"></td>
-          </tr>
-          <tr className="font-semibold bg-gray-50 italic">
-            <td className="border border-black p-1 px-2 text-right" colSpan={5}>
-              Sub Total (DPP)
-            </td>
-            <td className="border border-black p-1 px-2">
-              <div className="flex justify-between font-bold">
-                <span>Rp</span>
-                <span>{calc.dppKomersial.toLocaleString('id-ID')}</span>
-              </div>
-            </td>
-          </tr>
-          {ppnRate > 0 && (
-            <tr className="font-semibold bg-gray-50 italic">
-              <td className="border border-black p-1 px-2 text-right" colSpan={5}>
-                {ppnRate === 11 ? 'PPN 12% × DPP Nilai Lain (Efektif 11%)' : `PPN ${ppnRate}%`}
-              </td>
-              <td className="border border-black p-1 px-2">
-                <div className="flex justify-between font-bold">
-                  <span>Rp</span>
-                  <span>{calc.ppnAmount.toLocaleString('id-ID')}</span>
-                </div>
-              </td>
-            </tr>
-          )}
-          <tr className="font-bold bg-gray-100">
-            <td className="border border-black p-1 px-2 text-right" colSpan={5}>
-              Grand Total Penawaran
-            </td>
-            <td className="border border-black p-1 px-2">
-              <div className="flex justify-between font-bold">
-                <span>Rp</span>
-                <span>{calc.grandTotal.toLocaleString('id-ID')}</span>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      </div>
+        </div>
 
-      <div className="border-2 border-black border-t-0 p-2 text-sm font-semibold mb-0 flex flex-col gap-0.5">
-        <div className="flex">
-          <div className="w-56">Keterangan Pajak (PPN)</div>
-          <div>
-            :{' '}
-            {ppnRate === 0
-              ? 'Harga Non-PPN (0%)'
-              : ppnRate === 11
-              ? 'Termasuk PPN 12% × DPP Nilai Lain 11/12 (Efektif 11%)'
-              : 'Termasuk PPN 12%'}
+        <div className="px-6 py-3 min-h-[145px] flex items-center">
+          <div className="w-40 text-center">
+            <p>Hormat Kami</p>
+            <div className="h-16 flex items-center justify-center my-1">
+              {ttdUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={ttdUrl}
+                  alt="Tanda tangan pimpinan"
+                  width={120}
+                  height={64}
+                  className="max-h-16 w-auto object-contain mix-blend-multiply"
+                />
+              ) : null}
+            </div>
+            <p className="font-bold">( {companySettings.director_name || pengirim || 'M. SOLEH'} )</p>
+            <p className="text-[11px]">Pimpinan</p>
           </div>
-        </div>
-        <div className="flex">
-          <div className="w-56">Syarat penyerahan barang</div>
-          <div>: {syaratPenyerahan || '-'}</div>
-        </div>
-        <div className="flex">
-          <div className="w-56">Waktu pengiriman barang</div>
-          <div>: {waktuPengiriman || '-'}</div>
-        </div>
-        <div className="flex">
-          <div className="w-56">Masa berlaku penawaran</div>
-          <div>: {offerValidity || '-'}</div>
-        </div>
-        <div className="flex">
-          <div className="w-56">Pembayaran</div>
-          <div>: {pembayaran || '-'}</div>
-        </div>
-      </div>
-
-      <div className="border-2 border-black border-t-0 p-2 px-6 pb-6 text-sm relative flex-1 min-h-[160px]">
-        <div className="absolute left-6 top-4 font-bold text-center flex flex-col items-center">
-          <p className="mb-1">Hormat Kami</p>
-          <div className="h-24 w-40 flex items-center justify-center relative">
-            {ttdUrl && (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img
-                src={ttdUrl}
-                alt="Tanda tangan pimpinan"
-                width={160}
-                height={96}
-                className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 max-h-28 w-auto object-contain mix-blend-multiply opacity-90 z-10"
-                style={{ maxWidth: '140%' }}
-              />
-            )}
-          </div>
-          <p className="font-bold">( {companySettings.director_name || pengirim || 'M. SOLEH'} )</p>
-          <p className="font-bold">Direktur</p>
         </div>
       </div>
     </div>

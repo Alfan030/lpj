@@ -282,8 +282,37 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForPdf.docNumber)}</code>\nKlien: ${esc(docForPdf.clientName)}\nTotal: <b>${fmtRp(docForPdf.grandTotal)}</b>`;
 
           try {
-            const { generateApprovedPdfBytes } = await import('@/lib/documentRenderer');
-            const pdfBytes = await generateApprovedPdfBytes(docForPdf);
+            const { generateOfficialA4Pdf, toOfficialDocPayload } = await import(
+              '@/lib/unifiedPdfGenerator'
+            );
+            const officialPayload = await toOfficialDocPayload({
+              docType: docForPdf.docType,
+              docNumber: docForPdf.docNumber,
+              docDate: docForPdf.docDate,
+              poNumber: docForPdf.poNumber,
+              poDate: docForPdf.poDate,
+              client: {
+                name: docForPdf.clientName,
+                address: docForPdf.clientAddress || '-',
+                npwp: docForPdf.clientNpwp || '',
+              },
+              items: docForPdf.items.map((it) => ({
+                description: it.description,
+                qty: it.qty,
+                unit: it.unit || 'Pcs',
+                unitPrice: it.unitPrice,
+                notes: it.notes || '',
+              })),
+              ppnRate: docForPdf.ppnAmount > 0 ? 11 : 0,
+              salesDiscount: docForPdf.salesDiscount,
+              subtotal: docForPdf.subtotal,
+              dppNilaiLain: docForPdf.dppNilaiLain,
+              ppnAmount: docForPdf.ppnAmount,
+              grandTotal: docForPdf.grandTotal,
+              terbilang: docForPdf.terbilang,
+              penawaranMeta: docForPdf.penawaranMeta,
+            });
+            const pdfBytes = await generateOfficialA4Pdf(officialPayload);
             await db.attachApprovedPdfUrl(draftId, pdfBytes);
             await db.upsertSession(chatId, user.id, 'idle', 'start', {});
             const pdfSent = await sendApprovedPdf(

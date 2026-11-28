@@ -614,8 +614,8 @@ export async function resolveCompanyBrandingAssets(
     // Abaikan bila bucket belum dapat diakses
   }
 
-  const letterheadUrl =
-    overrides?.letterheadUrl || dbSettings?.letterhead_url || storageKopUrl || '/logo-lontar.png';
+  // Emblem 48x48 di kiri Kop Surat memakai logo resmi agar tidak gepeng oleh banner lebar lama
+  const letterheadUrl = overrides?.letterheadUrl || '/logo-lontar.png';
   const signatureUrl = overrides?.signatureUrl || dbSettings?.signature_url || storageTtdUrl || '';
   const stampUrl = overrides?.stampUrl || dbSettings?.stamp_url || storageStampUrl || '';
 
@@ -657,11 +657,11 @@ export async function resolveCompanyBrandingAssets(
 }
 
 /**
- * Menghasilkan PDF resmi 1 halaman penuh A4 via `generateOfficialA4Pdf()`.
+ * Konversi UnifiedDocumentPayload menjadi OfficialDocPayload siap diserahkan ke `generateOfficialA4Pdf()`.
  */
-export async function generateUnifiedPdfBytes(
+export async function toOfficialDocPayload(
   payload: UnifiedDocumentPayload
-): Promise<Uint8Array> {
+): Promise<OfficialDocPayload> {
   const branding = await resolveCompanyBrandingAssets(payload.company);
   const ppnRate = payload.ppnRate ?? (branding.isPkp ? 11 : 0);
   const calc = calculateInvoice({
@@ -679,7 +679,11 @@ export async function generateUnifiedPdfBytes(
   });
 
   const grandTotal = payload.grandTotal ?? calc.grandTotal;
-  return generateOfficialA4Pdf({
+  const totalDiscount =
+    (payload.salesDiscount ?? calc.salesDiscount) +
+    (payload.downPaymentOrDeduction ?? calc.downPaymentOrDeduction);
+
+  return {
     docType: payload.docType,
     docNumber: payload.docNumber,
     docDateText: formatDateIndo(payload.docDate),
@@ -695,7 +699,7 @@ export async function generateUnifiedPdfBytes(
     })),
     subtotal: payload.subtotal ?? calc.subtotal,
     ppnAmount: payload.ppnAmount ?? calc.ppnAmount,
-    discount: payload.salesDiscount ?? calc.salesDiscount,
+    discount: totalDiscount,
     grandTotal,
     terbilang: payload.terbilang || calc.terbilang || terbilangRupiah(grandTotal),
     deliveryTerms: payload.penawaranMeta?.syaratPenyerahan,
@@ -716,7 +720,17 @@ export async function generateUnifiedPdfBytes(
       signatureUrl: branding.signatureUrl,
       stampUrl: branding.stampUrl,
     },
-  });
+  };
+}
+
+/**
+ * Menghasilkan PDF resmi 1 halaman penuh A4 via `generateOfficialA4Pdf()`.
+ */
+export async function generateUnifiedPdfBytes(
+  payload: UnifiedDocumentPayload
+): Promise<Uint8Array> {
+  const officialPayload = await toOfficialDocPayload(payload);
+  return generateOfficialA4Pdf(officialPayload);
 }
 
 export async function loadUnifiedPayloadById(

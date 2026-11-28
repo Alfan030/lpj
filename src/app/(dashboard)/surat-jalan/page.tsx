@@ -215,7 +215,7 @@ export default function SuratJalanPage() {
       ${stylesheets}
       <style>
         @media print {
-          @page { size: 240mm 140mm landscape; margin: 0; }
+          @page { size: A4 portrait; margin: 0; }
           body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
       </style>
@@ -235,7 +235,7 @@ export default function SuratJalanPage() {
             Buat Surat Jalan
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Dokumen pengantar pengiriman barang ukuran continuous form (240x140mm).
+            Dokumen pengantar pengiriman barang resmi 1 halaman penuh kertas HVS A4.
           </p>
         </div>
 
@@ -289,7 +289,7 @@ export default function SuratJalanPage() {
           size="sm"
           onClick={() => setActiveViewTab('preview')}
         >
-          <Eye className="w-4 h-4" aria-hidden="true" /> Pratinjau Continuous Form
+          <Eye className="w-4 h-4" aria-hidden="true" /> Pratinjau Dokumen A4
         </Button>
       </div>
 
@@ -445,7 +445,7 @@ export default function SuratJalanPage() {
             !showPreview ? '2xl:hidden' : ''
           } ${activeViewTab === 'editor' ? 'hidden 2xl:block' : 'block'}`}
         >
-          <AutoScalePreview documentWidthPx={907} documentHeightPx={529}>
+          <AutoScalePreview documentWidthPx={794} documentHeightPx={1123}>
             <div className="shadow-md ring-1 ring-black/10">
               <SuratJalanA4Template
                 client={selectedClient}

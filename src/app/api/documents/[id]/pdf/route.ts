@@ -3,8 +3,9 @@ import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { getAdminClient } from '@/lib/supabase-admin';
 import {
-  generateUnifiedPdfBytes,
+  generateOfficialA4Pdf,
   loadUnifiedPayloadById,
+  toOfficialDocPayload,
   type UnifiedDocumentPayload,
 } from '@/lib/unifiedPdfGenerator';
 
@@ -81,7 +82,8 @@ export async function GET(
       return NextResponse.json({ error: 'Dokumen tidak ditemukan.' }, { status: 404 });
     }
 
-    const pdfBytes = await generateUnifiedPdfBytes(payload);
+    const officialPayload = await toOfficialDocPayload(payload);
+    const pdfBytes = await generateOfficialA4Pdf(officialPayload);
     const filename = buildPdfFilename(payload);
     const { searchParams } = new URL(req.url);
 
@@ -114,7 +116,7 @@ export async function GET(
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `${disposition}; filename="${filename}"`,
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
       },
     });
   } catch (err: any) {
@@ -137,7 +139,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Payload dokumen tidak lengkap.' }, { status: 400 });
     }
 
-    const pdfBytes = await generateUnifiedPdfBytes(payload);
+    const officialPayload = await toOfficialDocPayload(payload);
+    const pdfBytes = await generateOfficialA4Pdf(officialPayload);
     const filename = buildPdfFilename(payload);
 
     return new Response(pdfBytes as unknown as BodyInit, {
@@ -145,7 +148,7 @@ export async function POST(req: NextRequest) {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `attachment; filename="${filename}"`,
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
       },
     });
   } catch (err: any) {

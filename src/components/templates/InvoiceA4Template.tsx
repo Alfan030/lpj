@@ -2,8 +2,8 @@
 
 import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
-import { formatNumber } from '@/utils/format';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
+import { toSmartTitleCase } from '@/lib/docNumbering';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import '@/styles/a4-official-print.css';
@@ -22,6 +22,12 @@ interface InvoiceA4TemplateProps {
   ttdUrl?: string | null;
 }
 
+const fmtRp2 = (n: number) =>
+  `Rp ${Math.round(n || 0).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+
 export function InvoiceA4Template({
   client,
   items,
@@ -32,7 +38,6 @@ export function InvoiceA4Template({
   salesDiscount = 0,
   globalDiscount = 0,
   date,
-  kopUrl,
   ttdUrl,
 }: InvoiceA4TemplateProps) {
   const companySettings = useStore((state) => state.companySettings) || DEFAULT_COMPANY_SETTINGS;
@@ -52,234 +57,228 @@ export function InvoiceA4Template({
   });
 
   const formattedDate = format(date, 'dd MMMM yyyy', { locale: id });
-  const showDppNilaiLain = ppnRate === 11 && calc.dppKomersial > 0;
-  const footerRowCount = 4 + (salesDiscount > 0 ? 1 : 0) + (showDppNilaiLain ? 1 : 0);
+  const formattedPoDate = poDate
+    ? typeof poDate === 'string'
+      ? format(new Date(poDate), 'dd MMMM yyyy', { locale: id })
+      : format(poDate, 'dd MMMM yyyy', { locale: id })
+    : '-';
+
+  const totalDiscount = (calc.salesDiscount || 0) + (calc.downPaymentOrDeduction || 0);
+  const clientDisplay = client?.nama
+    ? toSmartTitleCase(client.nama).toUpperCase()
+    : 'NAMA KLIEN';
+  const clientAddr = client?.alamat ? toSmartTitleCase(client.alamat) : '-';
+  const phoneText = companySettings.phone || '085101423118 - 081333236454';
+  const emailText = companySettings.email || 'lontarpratamajaya@gmail.com';
 
   return (
     <div
       id="invoice-a4-template"
-      className="lpj-a4-page bg-white text-black"
-      style={{
-        margin: '0 auto',
-      }}
+      className="lpj-a4-page bg-white text-[#0f172a]"
+      style={{ margin: '0 auto', fontFamily: 'Arial, Helvetica, sans-serif' }}
     >
-      <div className="w-full mb-6 text-center border-b-2 border-black pb-4">
+      {/* Kop Surat Resmi */}
+      <div className="flex items-start gap-3 border-b-[2px] border-[#0f172a] pb-2.5 mb-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={kopUrl || '/kop-default.png'}
-          alt={`Kop Surat ${companySettings.company_name}`}
-          width={647}
-          height={108}
-          className="max-h-24 w-auto mx-auto object-contain"
+          src="/logo-lontar.png"
+          alt={`Logo ${companySettings.company_name}`}
+          width={64}
+          height={64}
+          className="w-16 h-16 object-contain shrink-0"
         />
+        <div className="flex flex-col leading-snug" style={{ color: '#1c3b73' }}>
+          <h2 className="text-[21px] font-extrabold uppercase tracking-wide leading-tight">
+            {(companySettings.company_name || 'PT. LONTAR PRATAMA JAYA').toUpperCase()}
+          </h2>
+          <p className="text-[11px]">
+            {companySettings.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya'}
+          </p>
+          <p className="text-[11px]">
+            {phoneText.startsWith('Telp') ? phoneText : `Telp. ${phoneText}`}
+          </p>
+          <p className="text-[11px]">
+            {emailText.startsWith('E-mail') ? emailText : `E-mail : ${emailText}`}
+          </p>
+        </div>
       </div>
 
-      <div className="w-full text-center mb-6">
-        <h2 className="text-xl font-bold uppercase underline">FAKTUR PENJUALAN</h2>
+      {/* Baris Nomor & Surabaya, Tanggal */}
+      <div className="flex justify-between items-center text-[12px] mb-2">
+        <div>No : {invoiceNo || '-'}</div>
+        <div>Surabaya, {formattedDate}</div>
       </div>
 
-      <div className="flex justify-between items-start mb-2">
-        <div className="w-1/2">
-          <table className="text-sm">
+      {/* Judul Tengah */}
+      <div className="text-center mb-3">
+        <h3 className="text-[16px] font-bold uppercase underline tracking-wide">
+          FAKTUR PENJUALAN
+        </h3>
+      </div>
+
+      {/* Quote To (kiri) & Purchase Order (kanan) */}
+      <div className="flex justify-between items-start text-[12px] mb-3">
+        <div className="w-[54%]">
+          <p>Quote To :</p>
+          <p className="font-bold mt-0.5">{clientDisplay}</p>
+          <p className="text-[11px] mt-0.5 pb-1 border-b border-[#262e38] max-w-[280px]">
+            {clientAddr}
+          </p>
+        </div>
+        <div className="w-[42%] pl-4">
+          <p className="font-bold">Purchase Order</p>
+          <table className="text-[11.5px] mt-0.5">
             <tbody>
               <tr>
-                <td className="pr-4 py-1 font-semibold">Invoice</td>
-                <td>: {invoiceNo || '-'}</td>
+                <td className="pr-3">No</td>
+                <td>: {poNumber || '-'}</td>
+              </tr>
+              <tr>
+                <td className="pr-3">Tanggal</td>
+                <td>: {formattedPoDate}</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div className="w-1/2 flex justify-end">
-          <p className="text-sm">Tanggal: {formattedDate}</p>
+      </div>
+
+      {/* Tabel Utama Fixed Height */}
+      <div className="lpj-fixed-table-wrap">
+        <table className="w-full border-collapse text-[11.5px]">
+          <colgroup>
+            <col style={{ width: '36px' }} />
+            <col style={{ width: '42px' }} />
+            <col style={{ width: '48px' }} />
+            <col />
+            <col style={{ width: '118px' }} />
+            <col style={{ width: '118px' }} />
+          </colgroup>
+          <thead style={{ backgroundColor: '#d6e6f5' }}>
+            <tr className="font-bold text-center border-b border-[#262e38]">
+              <th className="border-r border-[#262e38] py-1">NO</th>
+              <th colSpan={2} className="border-r border-[#262e38] py-1">
+                QTY
+              </th>
+              <th className="border-r border-[#262e38] py-1">URAIAN</th>
+              <th className="border-r border-[#262e38] py-1">HARGA SATUAN</th>
+              <th className="py-1">TOTAL HARGA</th>
+            </tr>
+            <tr className="text-center text-[10px] border-b border-[#262e38]">
+              <th className="border-r border-[#262e38] py-0.5 font-normal">1</th>
+              <th colSpan={2} className="border-r border-[#262e38] py-0.5 font-normal">
+                2
+              </th>
+              <th className="border-r border-[#262e38] py-0.5 font-normal">3</th>
+              <th className="border-r border-[#262e38] py-0.5 font-normal">4</th>
+              <th className="py-0.5 font-normal">5</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item, idx) => {
+              const lineTotal = Math.max(0, item.qty * item.harga - (item.diskon || 0));
+              return (
+                <tr key={item.id} className="align-top h-6">
+                  <td className="border-r border-[#262e38] px-1 py-1 text-center">{idx + 1}</td>
+                  <td className="border-r border-[#262e38] px-1.5 py-1 text-center">{item.qty}</td>
+                  <td className="border-r border-[#262e38] px-1.5 py-1 text-center">
+                    {toSmartTitleCase(item.satuan || 'Pcs')}
+                  </td>
+                  <td className="border-r border-[#262e38] px-2 py-1">
+                    {item.nama ? toSmartTitleCase(item.nama) : ''}
+                  </td>
+                  <td className="border-r border-[#262e38] px-2 py-1 text-right whitespace-nowrap">
+                    {fmtRp2(item.harga)}
+                  </td>
+                  <td className="px-2 py-1 text-right whitespace-nowrap">{fmtRp2(lineTotal)}</td>
+                </tr>
+              );
+            })}
+            <tr className="lpj-filler-row">
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td className="border-r border-[#262e38]">&nbsp;</td>
+              <td>&nbsp;</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Footer Tabel: Terbilang (kiri) & 4 Baris Ringkasan (kanan) */}
+      <div className="flex border border-t-0 border-[#262e38] text-[11.5px]">
+        <div className="flex-1 p-2 border-r border-[#262e38]">
+          <p className="italic">TERBILANG :</p>
+          <p className="font-bold italic mt-1"># {calc.terbilang || 'Nol Rupiah'} #</p>
+        </div>
+        <div className="w-[236px] flex flex-col">
+          <div className="flex border-b border-[#262e38]">
+            <div className="w-[118px] px-2 py-1 italic border-r border-[#262e38]">Sub - Total</div>
+            <div className="w-[118px] px-2 py-1 text-right whitespace-nowrap">
+              {fmtRp2(calc.subtotal)}
+            </div>
+          </div>
+          <div className="flex border-b border-[#262e38]">
+            <div className="w-[118px] px-2 py-1 italic border-r border-[#262e38]">
+              {ppnRate > 0 ? `PPN ${ppnRate}%` : 'PPN 0%'}
+            </div>
+            <div className="w-[118px] px-2 py-1 text-right whitespace-nowrap">
+              {fmtRp2(calc.ppnAmount)}
+            </div>
+          </div>
+          <div className="flex border-b border-[#262e38]">
+            <div className="w-[118px] px-2 py-1 italic border-r border-[#262e38]">Discount</div>
+            <div className="w-[118px] px-2 py-1 text-right whitespace-nowrap">
+              {totalDiscount > 0 ? fmtRp2(totalDiscount) : 'Rp -'}
+            </div>
+          </div>
+          <div className="flex font-bold">
+            <div className="w-[118px] px-2 py-1 border-r border-[#262e38]">Total</div>
+            <div className="w-[118px] px-2 py-1 text-right whitespace-nowrap">
+              {fmtRp2(calc.grandTotal)}
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className="flex justify-between items-start mb-8">
-        <div className="w-1/2 pr-4">
-          <div className="text-sm border p-3 border-black w-full max-w-xs">
-            <p className="font-bold mb-1">Kepada Yth.</p>
-            <p className="font-bold">{client?.nama || 'NAMA KLIEN'}</p>
-            <p className="mt-1">{client?.alamat || 'Alamat Klien'}</p>
-            {client?.npwp && <p className="mt-1">NPWP: {client.npwp}</p>}
+      {/* Kotak Bawah Menyatu: Rekening Bank + Tanda Tangan President Director */}
+      <div className="border border-t-0 border-[#262e38] px-6 py-3 text-[11.5px] flex flex-col justify-between min-h-[190px]">
+        <div>
+          <p>Pembayaran ditransfer ke Rekening :</p>
+          <div className="flex items-center mt-0.5">
+            <span className="w-14 font-bold italic">
+              {companySettings.bank_name || 'BCA'}
+            </span>
+            <span className="w-24">Atas Nama</span>
+            <span>
+              : {companySettings.bank_account_holder || 'PT LONTAR PRATAMA JAYA'}
+            </span>
+          </div>
+          <div className="flex items-center">
+            <span className="w-14" />
+            <span className="w-24">No Rekening</span>
+            <span>: {companySettings.bank_account_number || '4540308492'}</span>
           </div>
         </div>
 
-        <div className="w-1/2 max-w-sm flex justify-end">
-          {(poNumber || poDate) && (
-            <div className="text-sm text-right">
-              {poNumber && (
-                <p>
-                  No. Purchase Order : <span className="font-semibold">{poNumber}</span>
-                </p>
-              )}
-              {poDate && (
-                <p className={poNumber ? 'mt-1' : ''}>
-                  Tanggal PO :{' '}
-                  <span className="font-semibold">
-                    {typeof poDate === 'string'
-                      ? format(new Date(poDate), 'dd MMMM yyyy', { locale: id })
-                      : format(poDate, 'dd MMMM yyyy', { locale: id })}
-                  </span>
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="lpj-fixed-table-wrap">
-      <table className="w-full border-collapse border border-black text-sm">
-        <thead className="bg-[#b8d1e0] font-bold text-center">
-          <tr>
-            <th className="border border-black p-1 w-10">NO.</th>
-            <th className="border border-black p-1 w-16">QTY</th>
-            <th className="border border-black p-1">URAIAN</th>
-            <th className="border border-black p-1 w-32">HARGA SATUAN</th>
-            <th className="border border-black p-1 w-32">TOTAL HARGA</th>
-          </tr>
-          <tr>
-            <th className="border border-black py-0.5 text-xs font-normal">1</th>
-            <th className="border border-black py-0.5 text-xs font-normal">2</th>
-            <th className="border border-black py-0.5 text-xs font-normal">3</th>
-            <th className="border border-black py-0.5 text-xs font-normal">4</th>
-            <th className="border border-black py-0.5 text-xs font-normal">5</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item, index) => {
-            const itemTotal = Math.max(0, item.qty * item.harga - item.diskon);
-            return (
-              <tr key={item.id}>
-                <td className="border-x border-black p-1 text-center align-top">{index + 1}</td>
-                <td className="border-x border-black p-1 text-center align-top">
-                  {item.qty} {item.satuan}
-                </td>
-                <td className="border-x border-black p-1 align-top">{item.nama}</td>
-                <td className="border-x border-black p-1 align-top relative">
-                  <span className="absolute left-2">Rp</span>
-                  <span className="float-right">{formatNumber(item.harga)}</span>
-                </td>
-                <td className="border-x border-black p-1 align-top relative">
-                  <span className="absolute left-2">Rp</span>
-                  <span className="float-right">{formatNumber(itemTotal)}</span>
-                </td>
-              </tr>
-            );
-          })}
-          <tr className="lpj-filler-row">
-            <td className="border-x border-black p-1 text-transparent">-</td>
-            <td className="border-x border-black p-1 text-transparent">-</td>
-            <td className="border-x border-black p-1 text-transparent">-</td>
-            <td className="border-x border-black p-1 text-transparent">-</td>
-            <td className="border-x border-black p-1 text-transparent">-</td>
-          </tr>
-          <tr className="border-t border-black">
-            <td colSpan={5} className="p-0 border-0 h-0"></td>
-          </tr>
-        </tbody>
-        <tfoot className="bg-white">
-          <tr>
-            <td colSpan={3} rowSpan={footerRowCount} className="border border-black p-2 align-top italic text-left">
-              TERBILANG :<br />
-              <span className="font-normal capitalize">{calc.terbilang}</span>
-            </td>
-            <td className="border border-black px-2 py-1 text-left italic">Sub Total</td>
-            <td className="border border-black px-2 py-1 relative">
-              <span className="absolute left-2">Rp</span>
-              <span className="float-right">{calc.subtotal ? formatNumber(calc.subtotal) : '-'}</span>
-            </td>
-          </tr>
-          {salesDiscount > 0 && (
-            <tr>
-              <td className="border border-black px-2 py-1 text-left italic">Diskon Penjualan</td>
-              <td className="border border-black px-2 py-1 relative">
-                <span className="absolute left-2">Rp</span>
-                <span className="float-right">{formatNumber(calc.salesDiscount)}</span>
-              </td>
-            </tr>
-          )}
-          {showDppNilaiLain && (
-            <tr>
-              <td className="border border-black px-2 py-1 text-left italic text-xs">
-                DPP Nilai Lain (11/12)
-              </td>
-              <td className="border border-black px-2 py-1 relative">
-                <span className="absolute left-2">Rp</span>
-                <span className="float-right">{formatNumber(calc.dppNilaiLain)}</span>
-              </td>
-            </tr>
-          )}
-          <tr>
-            <td className="border border-black px-2 py-1 text-left italic">
-              {ppnRate === 11 ? 'PPN 12% (Efektif 11%)' : `PPN ${ppnRate}%`}
-            </td>
-            <td className="border border-black px-2 py-1 relative">
-              <span className="absolute left-2">Rp</span>
-              <span className="float-right">{calc.ppnAmount ? formatNumber(calc.ppnAmount) : '-'}</span>
-            </td>
-          </tr>
-          <tr>
-            <td className="border border-black px-2 py-1 text-left italic">Uang Muka / Potongan</td>
-            <td className="border border-black px-2 py-1 relative">
-              <span className="absolute left-2">Rp</span>
-              <span className="float-right">
-                {calc.downPaymentOrDeduction > 0 ? formatNumber(calc.downPaymentOrDeduction) : '-'}
-              </span>
-            </td>
-          </tr>
-          <tr>
-            <td className="border border-black px-2 py-1 text-left italic font-bold">Total</td>
-            <td className="border border-black px-2 py-1 relative font-bold">
-              <span className="absolute left-2">Rp</span>
-              <span className="float-right">{calc.grandTotal ? formatNumber(calc.grandTotal) : '-'}</span>
-            </td>
-          </tr>
-
-          <tr>
-            <td colSpan={5} className="border border-black p-0 h-2"></td>
-          </tr>
-          <tr>
-            <td colSpan={5} className="border border-black p-3 text-left">
-              <div className="flex flex-col text-sm">
-                <span className="mb-1">Pembayaran ditransfer ke Rekening :</span>
-                <div className="flex items-center">
-                  <span className="w-16 font-bold underline italic">{companySettings.bank_name || 'BCA'}</span>
-                  <span className="w-24">Atas Nama</span>
-                  <span>: {companySettings.bank_account_holder || companySettings.company_name.toUpperCase()}</span>
-                </div>
-                <div className="flex items-center">
-                  <span className="w-16"></span>
-                  <span className="w-24">No Rekening</span>
-                  <span>: {companySettings.bank_account_number || '4540308492'}</span>
-                </div>
-              </div>
-            </td>
-          </tr>
-        </tfoot>
-      </table>
-      </div>
-
-      <div className="flex justify-start text-sm mt-8">
-        <div className="text-center flex flex-col items-center ml-8">
-          <p className="mb-2">Hormat Kami,</p>
-          <div className="h-16 flex items-center justify-center">
+        <div className="w-44 text-center mt-3">
+          <p>Hormat Kami</p>
+          <div className="h-16 flex items-center justify-center my-1">
             {ttdUrl ? (
               /* eslint-disable-next-line @next/next/no-img-element */
               <img
                 src={ttdUrl}
                 alt="Tanda tangan Direktur"
-                width={160}
+                width={120}
                 height={64}
                 className="max-h-16 w-auto object-contain mix-blend-multiply"
               />
-            ) : (
-              <div className="h-16"></div>
-            )}
+            ) : null}
           </div>
-          <p className="font-bold border-b border-black px-4 mt-2">
+          <p className="font-bold border-b border-[#0f172a] inline-block px-3">
             ( {companySettings.director_name || 'M. SOLEH'} )
           </p>
-          <p className="italic mt-1">Direktur</p>
+          <p className="text-[11px] mt-0.5">President Director</p>
         </div>
       </div>
     </div>
