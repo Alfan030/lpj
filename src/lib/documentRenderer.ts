@@ -127,7 +127,7 @@ export function createDocumentImageResponse(
   );
 
   if (isSj) {
-    const sjRows = Math.max(14, doc.items.length);
+    const sjRows = Math.max(9, doc.items.length);
     return new ImageResponse(
       React.createElement(
         'div',
@@ -138,7 +138,7 @@ export function createDocumentImageResponse(
             display: 'flex',
             flexDirection: 'column',
             backgroundColor: '#ffffff',
-            padding: '38px 44px',
+            padding: '24px 28px',
             fontFamily: 'sans-serif',
             color: '#0f172a',
             position: 'relative',
@@ -149,59 +149,75 @@ export function createDocumentImageResponse(
           {
             style: {
               position: 'absolute',
-              top: '42%',
-              left: '17%',
-              fontSize: 56,
+              top: '38%',
+              left: '24%',
+              fontSize: 48,
               fontWeight: 800,
               color: 'rgba(15, 23, 42, 0.06)',
-              transform: 'rotate(-18deg)',
+              transform: 'rotate(-14deg)',
               letterSpacing: '6px',
               display: 'flex',
             },
           },
           'DRAFT PREVIEW'
         ),
-        // Baris atas SJ: Kop + Kepada Yth (kiri) & SURAT JALAN + Order Purchase (kanan)
+        // Baris atas SJ Landscape 240x140mm
         React.createElement(
           'div',
-          { style: { display: 'flex', justifyContent: 'space-between', marginBottom: 14 } },
+          { style: { display: 'flex', justifyContent: 'space-between', marginBottom: 6 } },
           React.createElement(
             'div',
-            { style: { display: 'flex', flexDirection: 'column', width: '56%' } },
-            kopHeader,
-            React.createElement('div', { style: { fontSize: 13, fontWeight: 700, marginTop: 8, display: 'flex' } }, 'Kepada Yth.'),
+            { style: { display: 'flex', flexDirection: 'column', width: '58%' } },
             React.createElement(
               'div',
-              { style: { fontSize: 13, fontWeight: 700, borderBottom: '1px solid #64748b', paddingBottom: 2, width: 290, display: 'flex' } },
+              { style: { display: 'flex', alignItems: 'center', marginBottom: 6 } },
+              logoSrc
+                ? React.createElement('img', {
+                    src: logoSrc,
+                    style: { width: 44, height: 44, objectFit: 'contain', marginRight: 10 },
+                  })
+                : null,
+              React.createElement(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', color: '#1c3b73' } },
+                React.createElement('div', { style: { fontSize: 15, fontWeight: 800, display: 'flex' } }, compName),
+                React.createElement('div', { style: { fontSize: 10, display: 'flex' } }, compAddr),
+                React.createElement('div', { style: { fontSize: 10, display: 'flex' } }, `Telp. ${compPhone} | E-mail : ${compEmail}`)
+              )
+            ),
+            React.createElement('div', { style: { fontSize: 11, fontWeight: 700, display: 'flex' } }, 'Kepada Yth.'),
+            React.createElement(
+              'div',
+              { style: { fontSize: 11, fontWeight: 700, borderBottom: '1px solid #64748b', width: 320, display: 'flex' } },
               clientUpper
             ),
             React.createElement(
               'div',
-              { style: { fontSize: 12, borderBottom: '1px solid #64748b', paddingBottom: 2, marginTop: 4, width: 290, display: 'flex' } },
+              { style: { fontSize: 10.5, borderBottom: '1px solid #64748b', marginTop: 2, width: 320, display: 'flex' } },
               clientAddr
             )
           ),
           React.createElement(
             'div',
-            { style: { display: 'flex', flexDirection: 'column', width: '40%', fontSize: 12.5 } },
+            { style: { display: 'flex', flexDirection: 'column', width: '39%', fontSize: 11 } },
             React.createElement(
               'div',
-              { style: { fontSize: 18, fontWeight: 800, textDecoration: 'underline', marginLeft: 24, marginBottom: 8, display: 'flex' } },
+              { style: { fontSize: 16, fontWeight: 800, textDecoration: 'underline', marginLeft: 20, marginBottom: 4, display: 'flex' } },
               'SURAT JALAN'
             ),
             React.createElement('div', { style: { display: 'flex' } }, `No       : ${doc.docNumber}`),
-            React.createElement('div', { style: { marginBottom: 14, display: 'flex' } }, `Tanggal  : ${formattedDate}`),
-            React.createElement('div', { style: { fontWeight: 700, marginBottom: 4, display: 'flex' } }, 'Order Purchase'),
+            React.createElement('div', { style: { marginBottom: 6, display: 'flex' } }, `Tanggal  : ${formattedDate}`),
+            React.createElement('div', { style: { fontWeight: 700, display: 'flex' } }, 'Order Purchase'),
             React.createElement('div', { style: { display: 'flex' } }, `No       : ${doc.poNumber || '-'}`),
             React.createElement('div', { style: { display: 'flex' } }, `Tanggal  : ${doc.poDate ? formatDateIndo(doc.poDate) : '-'}`)
           )
         ),
         React.createElement(
           'div',
-          { style: { fontSize: 12.5, marginBottom: 8, display: 'flex' } },
+          { style: { fontSize: 10.5, marginBottom: 4, display: 'flex' } },
           'Bersama ini kami kirimkan sejumlah barang berikut ini :'
         ),
-        // Tabel 3 Kolom 14 Baris Fixed Height
+        // Tabel 3 Kolom 9 Baris Fixed Height
         React.createElement(
           'div',
           { style: { display: 'flex', flexDirection: 'column', flex: 1, border: '1px solid #262e38' } },
@@ -213,13 +229,13 @@ export function createDocumentImageResponse(
                 backgroundColor: '#d6e6f5',
                 borderBottom: '1px solid #262e38',
                 fontWeight: 700,
-                fontSize: 12.5,
-                height: 32,
+                fontSize: 11,
+                height: 24,
                 alignItems: 'center',
               },
             },
-            React.createElement('div', { style: { width: 48, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, 'No'),
-            React.createElement('div', { style: { width: 110, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, 'Qty'),
+            React.createElement('div', { style: { width: 44, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, 'No'),
+            React.createElement('div', { style: { width: 108, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, 'Qty'),
             React.createElement('div', { style: { flex: 1, justifyContent: 'center', display: 'flex' } }, 'Nama Barang')
           ),
           ...Array.from({ length: sjRows }).map((_, idx) => {
@@ -232,39 +248,39 @@ export function createDocumentImageResponse(
                   display: 'flex',
                   flex: 1,
                   borderBottom: idx < sjRows - 1 ? '1px solid #262e38' : 'none',
-                  fontSize: 12,
+                  fontSize: 10.5,
                   alignItems: 'center',
                 },
               },
-              React.createElement('div', { style: { width: 48, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? String(idx + 1) : ''),
-              React.createElement('div', { style: { width: 110, paddingLeft: 10, borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? `${it.qty} ${toSmartTitleCase(it.unit || 'Pcs')}` : ''),
-              React.createElement('div', { style: { flex: 1, paddingLeft: 12, display: 'flex' } }, it ? toSmartTitleCase(it.description) : '')
+              React.createElement('div', { style: { width: 44, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? String(idx + 1) : ''),
+              React.createElement('div', { style: { width: 108, paddingLeft: 8, borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? `${it.qty} ${toSmartTitleCase(it.unit || 'Pcs')}` : ''),
+              React.createElement('div', { style: { flex: 1, paddingLeft: 10, display: 'flex' } }, it ? toSmartTitleCase(it.description) : '')
             );
           })
         ),
         // Footer SJ: Hormat Kami (kiri) & Penerima (kanan)
         React.createElement(
           'div',
-          { style: { display: 'flex', justifyContent: 'space-between', padding: '18px 40px 4px', fontSize: 12.5 } },
+          { style: { display: 'flex', justifyContent: 'space-between', padding: '8px 40px 2px', fontSize: 11 } },
           React.createElement(
             'div',
-            { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', width: 150 } },
+            { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', width: 140 } },
             React.createElement('div', { style: { display: 'flex' } }, 'Hormat Kami'),
             sigSrc
-              ? React.createElement('img', { src: sigSrc, style: { height: 54, objectFit: 'contain', marginTop: 6 } })
-              : React.createElement('div', { style: { height: 60, display: 'flex' } }),
-            React.createElement('div', { style: { borderBottom: '1px solid #0f172a', width: 135, marginTop: 6, display: 'flex' } })
+              ? React.createElement('img', { src: sigSrc, style: { height: 34, objectFit: 'contain', marginTop: 2 } })
+              : React.createElement('div', { style: { height: 36, display: 'flex' } }),
+            React.createElement('div', { style: { borderBottom: '1px solid #0f172a', width: 125, marginTop: 2, display: 'flex' } })
           ),
           React.createElement(
             'div',
-            { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', width: 150 } },
+            { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', width: 140 } },
             React.createElement('div', { style: { display: 'flex' } }, 'Penerima'),
-            React.createElement('div', { style: { height: 60, display: 'flex' } }),
-            React.createElement('div', { style: { borderBottom: '1px solid #0f172a', width: 135, marginTop: 6, display: 'flex' } })
+            React.createElement('div', { style: { height: 36, display: 'flex' } }),
+            React.createElement('div', { style: { borderBottom: '1px solid #0f172a', width: 125, marginTop: 2, display: 'flex' } })
           )
         )
       ),
-      { width: 800, height: 1131 }
+      { width: 907, height: 529 }
     );
   }
 
@@ -460,7 +476,7 @@ export function createDocumentImageResponse(
                 'div',
                 { style: { flex: 1, padding: '8px 10px', borderRight: '1px solid #262e38', display: 'flex', flexDirection: 'column' } },
                 React.createElement('div', { style: { fontStyle: 'italic', display: 'flex' } }, 'TERBILANG :'),
-                React.createElement('div', { style: { fontWeight: 700, fontStyle: 'italic', marginTop: 4, display: 'flex' } }, `# ${doc.terbilang || 'Nol Rupiah'} #`)
+                React.createElement('div', { style: { fontWeight: 700, fontStyle: 'italic', marginTop: 4, display: 'flex' } }, doc.terbilang || 'Nol Rupiah')
               ),
               React.createElement(
                 'div',
@@ -493,7 +509,7 @@ export function createDocumentImageResponse(
             ),
             React.createElement(
               'div',
-              { style: { display: 'flex', flexDirection: 'column', padding: '10px 24px 14px' } },
+              { style: { display: 'flex', flexDirection: 'column', padding: '10px 24px', borderBottom: '1px solid #262e38' } },
               React.createElement('div', { style: { display: 'flex' } }, 'Pembayaran ditransfer ke Rekening :'),
               React.createElement(
                 'div',
@@ -505,10 +521,14 @@ export function createDocumentImageResponse(
                 'div',
                 { style: { display: 'flex', marginLeft: 52 } },
                 `No Rekening : ${bankNo}`
-              ),
+              )
+            ),
+            React.createElement(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', padding: '12px 24px 14px' } },
               React.createElement(
                 'div',
-                { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', width: 160, marginTop: 14 } },
+                { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', width: 160 } },
                 React.createElement('div', { style: { display: 'flex' } }, 'Hormat Kami'),
                 sigSrc
                   ? React.createElement('img', { src: sigSrc, style: { height: 48, objectFit: 'contain', marginTop: 4 } })

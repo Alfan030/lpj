@@ -67,6 +67,12 @@ const A4_H = 841.89;
 const M = 34; // margin ~12mm
 const CW = A4_W - M * 2; // 527.28 pt
 
+// Kertas 3-ply continuous form landscape 240x140mm untuk Surat Jalan
+const SJ_W = 680.31;
+const SJ_H = 396.85;
+const SJ_M = 22;
+const SJ_CW = SJ_W - SJ_M * 2;
+
 const NAVY = rgb(0.11, 0.23, 0.45);
 const INK = rgb(0.06, 0.09, 0.14);
 const MUTED = rgb(0.3, 0.35, 0.42);
@@ -181,7 +187,8 @@ function drawKopSurat(
 
 export async function generateOfficialA4Pdf(payload: OfficialDocPayload): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
-  const page = pdf.addPage([A4_W, A4_H]);
+  const isSj = payload.docType === 'surat_jalan';
+  const page = pdf.addPage(isSj ? [SJ_W, SJ_H] : [A4_W, A4_H]);
   const fontReg = await pdf.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const fontItalic = await pdf.embedFont(StandardFonts.HelveticaOblique);
@@ -289,7 +296,7 @@ function drawInvoiceLayout(
   page.drawLine({ start: { x: colX[5], y: bodyBottom }, end: { x: colX[5], y: sumBottom }, thickness: 0.8, color: LINE });
 
   page.drawText('TERBILANG :', { x: M + 8, y: bodyBottom - 18, size: 8.5, font: f.fontItalic, color: INK });
-  page.drawText(`# ${sanitizeWinAnsi(d.terbilang || 'Nol Rupiah')} #`, { x: M + 8, y: bodyBottom - 36, size: 8.5, font: f.fontBoldItalic, color: INK });
+  page.drawText(sanitizeWinAnsi(d.terbilang || 'Nol Rupiah'), { x: M + 8, y: bodyBottom - 36, size: 8.5, font: f.fontBoldItalic, color: INK });
 
   const sumRows: [string, string, boolean][] = [
     ['Sub - Total', fmtRp2(d.subtotal), false],
@@ -309,10 +316,12 @@ function drawInvoiceLayout(
 
   const boxBottom = 40;
   page.drawRectangle({ x: M, y: boxBottom, width: CW, height: sumBottom - boxBottom, borderColor: LINE, borderWidth: 1 });
-  page.drawText('Pembayaran ditransfer ke Rekening :', { x: M + 28, y: 236, size: 8.5, font: f.fontReg });
-  page.drawText(sanitizeWinAnsi(co.bankName || 'BCA'), { x: M + 28, y: 221, size: 9, font: f.fontBoldItalic });
-  page.drawText(`Atas Nama    : ${sanitizeWinAnsi(co.bankAccountHolder || 'PT LONTAR PRATAMA JAYA')}`, { x: M + 68, y: 221, size: 8.5, font: f.fontReg });
-  page.drawText(`No Rekening  : ${sanitizeWinAnsi(co.bankAccountNumber || '4540308492')}`, { x: M + 68, y: 207, size: 8.5, font: f.fontReg });
+  page.drawText('Pembayaran ditransfer ke Rekening :', { x: M + 28, y: 238, size: 8.5, font: f.fontReg });
+  page.drawText(sanitizeWinAnsi(co.bankName || 'BCA'), { x: M + 28, y: 223, size: 9, font: f.fontBoldItalic });
+  page.drawText(`Atas Nama    : ${sanitizeWinAnsi(co.bankAccountHolder || 'PT LONTAR PRATAMA JAYA')}`, { x: M + 68, y: 223, size: 8.5, font: f.fontReg });
+  page.drawText(`No Rekening  : ${sanitizeWinAnsi(co.bankAccountNumber || '4540308492')}`, { x: M + 68, y: 209, size: 8.5, font: f.fontReg });
+  // Garis horizontal penuh di bawah baris No Rekening
+  page.drawLine({ start: { x: M, y: 196 }, end: { x: A4_W - M, y: 196 }, thickness: 0.8, color: LINE });
 
   page.drawText('Hormat Kami', { x: M + 42, y: 168, size: 9, font: f.fontReg });
   if (stamp) page.drawImage(stamp, { x: M + 22, y: 95, width: 68, height: 68, opacity: 0.85 });
@@ -421,7 +430,7 @@ function drawPenawaranLayout(
 }
 
 // ============================================================================
-// 3. SURAT JALAN (1 Halaman Penuh A4, 3 Kolom, 14 Baris)
+// 3. SURAT JALAN (Landscape 3-Ply 240x140mm = 680.31x396.85pt, Margin 22pt, 3 Kolom, 9 Baris)
 // ============================================================================
 function drawSuratJalanLayout(
   page: PDFPage,
@@ -432,63 +441,80 @@ function drawSuratJalanLayout(
   stamp: PDFImage | null,
   f: any
 ) {
-  drawKopSurat(page, logo, co, f.fontBold, f.fontReg, true);
+  const topY = SJ_H - SJ_M; // 374.85
+  const xText = logo ? SJ_M + 44 : SJ_M;
+  if (logo) {
+    page.drawImage(logo, { x: SJ_M, y: topY - 38, width: 38, height: 38 });
+  }
+  const name = sanitizeWinAnsi(co.companyName || 'PT. LONTAR PRATAMA JAYA').toUpperCase();
+  const addr = sanitizeWinAnsi(co.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya');
+  const phone = sanitizeWinAnsi(co.phone || '085101423118 - 081333236454');
+  const email = sanitizeWinAnsi(co.email || 'lontarpratamajaya@gmail.com');
 
-  const rx = 365;
-  page.drawText('SURAT JALAN', { x: rx + 24, y: A4_H - 48, size: 13.5, font: f.fontBold, color: INK });
-  page.drawLine({ start: { x: rx + 24, y: A4_H - 51 }, end: { x: rx + 116, y: A4_H - 51 }, thickness: 1, color: INK });
-  page.drawText(`No       : ${sanitizeWinAnsi(d.docNumber)}`, { x: rx, y: A4_H - 68, size: 9, font: f.fontReg });
-  page.drawText(`Tanggal  : ${sanitizeWinAnsi(d.docDateText)}`, { x: rx, y: A4_H - 82, size: 9, font: f.fontReg });
+  page.drawText(name, { x: xText, y: topY - 10, size: 12, font: f.fontBold, color: NAVY });
+  page.drawText(addr, { x: xText, y: topY - 20, size: 7.8, font: f.fontReg, color: NAVY });
+  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 29, size: 7.8, font: f.fontReg, color: NAVY });
+  page.drawText(email.startsWith('E-mail') ? email : `E-mail : ${email}`, { x: xText, y: topY - 38, size: 7.8, font: f.fontReg, color: NAVY });
 
-  page.drawText('Order Purchase', { x: rx, y: A4_H - 108, size: 9.5, font: f.fontBold });
-  page.drawText(`No       : ${sanitizeWinAnsi(d.poNumber || '-')}`, { x: rx, y: A4_H - 122, size: 9, font: f.fontReg });
-  page.drawText(`Tanggal  : ${sanitizeWinAnsi(d.poDateText || '-')}`, { x: rx, y: A4_H - 136, size: 9, font: f.fontReg });
+  // Kanan Atas: SURAT JALAN + Order Purchase
+  const rx = 430;
+  page.drawText('SURAT JALAN', { x: rx + 24, y: topY - 11, size: 12.5, font: f.fontBold, color: INK });
+  page.drawLine({ start: { x: rx + 24, y: topY - 13.5 }, end: { x: rx + 111, y: topY - 13.5 }, thickness: 1, color: INK });
+  page.drawText(`No       : ${sanitizeWinAnsi(d.docNumber)}`, { x: rx, y: topY - 26, size: 8.2, font: f.fontReg });
+  page.drawText(`Tanggal  : ${sanitizeWinAnsi(d.docDateText)}`, { x: rx, y: topY - 37, size: 8.2, font: f.fontReg });
 
-  page.drawText('Kepada Yth.', { x: M, y: A4_H - 104, size: 9.5, font: f.fontBold });
-  page.drawText(sanitizeWinAnsi(toSmartTitleCase(d.clientName)).toUpperCase(), { x: M, y: A4_H - 119, size: 9.5, font: f.fontBold });
-  page.drawLine({ start: { x: M, y: A4_H - 122 }, end: { x: M + 225, y: A4_H - 122 }, thickness: 0.5, color: MUTED });
-  page.drawText(sanitizeWinAnsi(d.clientAddress || '-').slice(0, 58), { x: M, y: A4_H - 135, size: 8.8, font: f.fontReg });
-  page.drawLine({ start: { x: M, y: A4_H - 138 }, end: { x: M + 225, y: A4_H - 138 }, thickness: 0.5, color: MUTED });
+  page.drawText('Order Purchase', { x: rx, y: topY - 54, size: 8.8, font: f.fontBold });
+  page.drawText(`No       : ${sanitizeWinAnsi(d.poNumber || '-')}`, { x: rx, y: topY - 65, size: 8.2, font: f.fontReg });
+  page.drawText(`Tanggal  : ${sanitizeWinAnsi(d.poDateText || '-')}`, { x: rx, y: topY - 76, size: 8.2, font: f.fontReg });
 
-  page.drawText('Bersama ini kami kirimkan sejumlah barang berikut ini :', { x: M, y: A4_H - 166, size: 9, font: f.fontReg });
+  // Kiri: Kepada Yth. + garis alamat
+  page.drawText('Kepada Yth.', { x: SJ_M, y: topY - 52, size: 8.5, font: f.fontBold });
+  page.drawText(sanitizeWinAnsi(toSmartTitleCase(d.clientName)).toUpperCase(), { x: SJ_M, y: topY - 63, size: 8.8, font: f.fontBold });
+  page.drawLine({ start: { x: SJ_M, y: topY - 65.5 }, end: { x: SJ_M + 260, y: topY - 65.5 }, thickness: 0.5, color: MUTED });
+  page.drawText(sanitizeWinAnsi(d.clientAddress || '-').slice(0, 68), { x: SJ_M, y: topY - 76, size: 8, font: f.fontReg });
+  page.drawLine({ start: { x: SJ_M, y: topY - 78.5 }, end: { x: SJ_M + 260, y: topY - 78.5 }, thickness: 0.5, color: MUTED });
 
-  const tblTop = A4_H - 178;
-  const hdrH = 24;
-  const totalRows = Math.max(14, d.items.length);
-  const bodyH = 465;
+  page.drawText('Bersama ini kami kirimkan sejumlah barang berikut ini :', { x: SJ_M, y: topY - 93, size: 8.2, font: f.fontReg });
+
+  // Tabel 3 Kolom FIXED HEIGHT (9 baris penuh untuk landscape 240x140mm)
+  const tblTop = topY - 99; // ~275.85
+  const hdrH = 18;
+  const totalRows = Math.max(9, d.items.length);
+  const bodyH = 166; // fixed height -> tblBottom ~91.85
   const rowH = bodyH / totalRows;
   const tblBottom = tblTop - hdrH - bodyH;
-  const colX = [M, M + 36, M + 116, A4_W - M];
+  const colX = [SJ_M, SJ_M + 36, SJ_M + 122, SJ_W - SJ_M];
 
-  page.drawRectangle({ x: M, y: tblTop - hdrH, width: CW, height: hdrH, color: HEADER_BG });
-  page.drawRectangle({ x: M, y: tblBottom, width: CW, height: hdrH + bodyH, borderColor: LINE, borderWidth: 1 });
-  page.drawLine({ start: { x: M, y: tblTop - hdrH }, end: { x: A4_W - M, y: tblTop - hdrH }, thickness: 1, color: LINE });
+  page.drawRectangle({ x: SJ_M, y: tblTop - hdrH, width: SJ_CW, height: hdrH, color: HEADER_BG });
+  page.drawRectangle({ x: SJ_M, y: tblBottom, width: SJ_CW, height: hdrH + bodyH, borderColor: LINE, borderWidth: 1 });
+  page.drawLine({ start: { x: SJ_M, y: tblTop - hdrH }, end: { x: SJ_W - SJ_M, y: tblTop - hdrH }, thickness: 1, color: LINE });
   page.drawLine({ start: { x: colX[1], y: tblTop }, end: { x: colX[1], y: tblBottom }, thickness: 0.8, color: LINE });
   page.drawLine({ start: { x: colX[2], y: tblTop }, end: { x: colX[2], y: tblBottom }, thickness: 0.8, color: LINE });
 
-  page.drawText('No', { x: colX[0] + 10, y: tblTop - 16, size: 9, font: f.fontBold });
-  page.drawText('Qty', { x: colX[1] + 28, y: tblTop - 16, size: 9, font: f.fontBold });
-  page.drawText('Nama Barang', { x: colX[2] + 160, y: tblTop - 16, size: 9, font: f.fontBold });
+  page.drawText('No', { x: colX[0] + 11, y: tblTop - 12.5, size: 8.5, font: f.fontBold });
+  page.drawText('Qty', { x: colX[1] + 34, y: tblTop - 12.5, size: 8.5, font: f.fontBold });
+  page.drawText('Nama Barang', { x: colX[2] + 215, y: tblTop - 12.5, size: 8.5, font: f.fontBold });
 
   for (let r = 0; r < totalRows; r++) {
     const yLine = tblTop - hdrH - rowH * (r + 1);
-    page.drawLine({ start: { x: M, y: yLine }, end: { x: A4_W - M, y: yLine }, thickness: 0.5, color: LINE });
+    page.drawLine({ start: { x: SJ_M, y: yLine }, end: { x: SJ_W - SJ_M, y: yLine }, thickness: 0.5, color: LINE });
     const it = d.items[r];
     if (it) {
-      const ty = yLine + rowH / 2 - 3;
-      page.drawText(String(r + 1), { x: colX[0] + 12, y: ty, size: 9, font: f.fontReg });
-      page.drawText(`${it.qty} ${sanitizeWinAnsi(it.unit || 'Pcs')}`, { x: colX[1] + 10, y: ty, size: 9, font: f.fontReg });
-      page.drawText(sanitizeWinAnsi(toSmartTitleCase(it.description)).slice(0, 72), { x: colX[2] + 10, y: ty, size: 9, font: f.fontReg });
+      const ty = yLine + rowH / 2 - 2.8;
+      page.drawText(String(r + 1), { x: colX[0] + 13, y: ty, size: 8.3, font: f.fontReg });
+      page.drawText(`${it.qty} ${sanitizeWinAnsi(it.unit || 'Pcs')}`, { x: colX[1] + 10, y: ty, size: 8.3, font: f.fontReg });
+      page.drawText(sanitizeWinAnsi(toSmartTitleCase(it.description)).slice(0, 88), { x: colX[2] + 10, y: ty, size: 8.3, font: f.fontReg });
     }
   }
 
-  const sigY = tblBottom - 26;
-  page.drawText('Hormat Kami', { x: M + 48, y: sigY, size: 9.5, font: f.fontReg });
-  page.drawText('Penerima', { x: A4_W - M - 110, y: sigY, size: 9.5, font: f.fontReg });
-  if (stamp) page.drawImage(stamp, { x: M + 32, y: sigY - 76, width: 64, height: 64, opacity: 0.85 });
-  if (sign) page.drawImage(sign, { x: M + 40, y: sigY - 72, width: 88, height: 48 });
-  page.drawLine({ start: { x: M + 34, y: sigY - 82 }, end: { x: M + 134, y: sigY - 82 }, thickness: 0.7, color: INK });
-  page.drawLine({ start: { x: A4_W - M - 140, y: sigY - 82 }, end: { x: A4_W - M - 40, y: sigY - 82 }, thickness: 0.7, color: INK });
+  // Footer Tanda Tangan: Hormat Kami (kiri) & Penerima (kanan)
+  const sigY = tblBottom - 14;
+  page.drawText('Hormat Kami', { x: SJ_M + 52, y: sigY, size: 8.5, font: f.fontReg });
+  page.drawText('Penerima', { x: SJ_W - SJ_M - 112, y: sigY, size: 8.5, font: f.fontReg });
+  if (stamp) page.drawImage(stamp, { x: SJ_M + 34, y: SJ_M + 4, width: 44, height: 44, opacity: 0.85 });
+  if (sign) page.drawImage(sign, { x: SJ_M + 42, y: SJ_M + 6, width: 72, height: 38 });
+  page.drawLine({ start: { x: SJ_M + 34, y: SJ_M + 2 }, end: { x: SJ_M + 130, y: SJ_M + 2 }, thickness: 0.7, color: INK });
+  page.drawLine({ start: { x: SJ_W - SJ_M - 140, y: SJ_M + 2 }, end: { x: SJ_W - SJ_M - 44, y: SJ_M + 2 }, thickness: 0.7, color: INK });
 }
 
 // ============================================================================

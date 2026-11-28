@@ -142,6 +142,60 @@ export async function sendApprovedPdf(
   }
 }
 
+const MAX_VOICE_BYTES = 4 * 1024 * 1024; // 4 MB
+
+export async function downloadTelegramFileAsBase64(
+  fileId: string,
+  mimeHint?: string
+): Promise<{ base64: string; mimeType: string }> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (!token) {
+    throw new Error('TELEGRAM_BOT_TOKEN belum dikonfigurasi.');
+  }
+
+  const metaRes = await fetch(
+    `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`
+  );
+  if (!metaRes.ok) {
+    throw new Error(`Gagal mengambil info file Telegram (${metaRes.status}).`);
+  }
+
+  const metaJson: any = await metaRes.json();
+  const filePath: string | undefined = metaJson?.result?.file_path;
+  const fileSize: number = Number(metaJson?.result?.file_size || 0);
+
+  if (!filePath) {
+    throw new Error('File path voice note tidak ditemukan dari Telegram.');
+  }
+  if (fileSize > MAX_VOICE_BYTES) {
+    throw new Error('Ukuran voice note melebihi batas maksimal 4 MB.');
+  }
+
+  const fileRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+  if (!fileRes.ok) {
+    throw new Error(`Gagal mengunduh voice note (${fileRes.status}).`);
+  }
+
+  const ab = await fileRes.arrayBuffer();
+  if (ab.byteLength > MAX_VOICE_BYTES) {
+    throw new Error('Ukuran voice note melebihi batas maksimal 4 MB.');
+  }
+
+  const lowerPath = filePath.toLowerCase();
+  let mimeType = (mimeHint || '').trim();
+  if (!mimeType || mimeType === 'application/octet-stream') {
+    if (lowerPath.endsWith('.mp3')) mimeType = 'audio/mpeg';
+    else if (lowerPath.endsWith('.m4a') || lowerPath.endsWith('.mp4')) mimeType = 'audio/mp4';
+    else if (lowerPath.endsWith('.wav')) mimeType = 'audio/wav';
+    else mimeType = 'audio/ogg';
+  }
+
+  return {
+    base64: Buffer.from(ab).toString('base64'),
+    mimeType,
+  };
+}
+
 export async function answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
   const base = getApiBase();
   if (!base) return;

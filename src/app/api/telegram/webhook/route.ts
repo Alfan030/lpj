@@ -1,5 +1,6 @@
 import {
   answerCallbackQuery,
+  downloadTelegramFileAsBase64,
   sendApprovedPdf,
   sendChatAction,
   sendMessage,
@@ -10,7 +11,13 @@ import {
 import type { RenderDocPayload } from '@/lib/documentRenderer';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { supabaseBotDb, type BotDbAdapter, type BotDbUser } from '@/lib/telegramBotDb';
-import { parseUserIntent, AiNotConfiguredError, type AiIntent, type ChatTurn } from '@/lib/telegramAiParser';
+import {
+  parseUserIntent,
+  AiNotConfiguredError,
+  type AiIntent,
+  type AudioInput,
+  type ChatTurn,
+} from '@/lib/telegramAiParser';
 import { AI_MODELS, DEFAULT_AI_MODEL, aiModelLabel, isValidAiModel } from '@/lib/aiModels';
 import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
@@ -57,11 +64,12 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       chatId = message?.chat?.id ?? callback?.message?.chat?.id;
       if (!chatId) return Response.json({ ok: true }, { status: 200 });
 
-      const rawText: string = (message?.text || '').trim();
+      const rawText: string = (message?.text || message?.caption || '').trim();
+      const voiceMedia = message?.voice || message?.audio;
       const firstToken = rawText.split(/\s+/)[0]?.toLowerCase() || '';
       const normalizedCommand = firstToken.startsWith('/') ? firstToken.split('@')[0] : '';
 
-      if (rawText) await sendChatAction(chatId, 'typing');
+      if (rawText || voiceMedia) await sendChatAction(chatId, 'typing');
 
       // 1. /start (dan /start act_<token>) diproses SEBELUM pengecekan whitelist
       if (normalizedCommand === '/start') {
@@ -380,8 +388,23 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         return Response.json({ ok: true });
       }
 
-      // Pesan Teks & Perintah Slash
-      if (!rawText) return Response.json({ ok: true });
+      // Pesan Teks, Voice Note / Audio, & Perintah Slash
+      if (!rawText && !voiceMedia) return Response.json({ ok: true });
+
+      if (voiceMedia) {
+        const declaredSize = Number(voiceMedia.file_size || 0);
+        if (declaredSize > 4 * 1024 * 1024) {
+          await sendMessage(chatId, '⚠️ Ukuran voice note melebihi batas maksimal 4 MB.');
+          return Response.json({ ok: true }, { status: 200 });
+        }
+        const audio = await downloadTelegramFileAsBase64(
+          String(voiceMedia.file_id),
+          voiceMedia.mime_type
+        );
+        const sessionForVoice = await db.getSession(chatId);
+        await handleAiMessage(db, chatId, user, rawText, sessionForVoice, requestOrigin, audio);
+        return Response.json({ ok: true }, { status: 200 });
+      }
 
       if (normalizedCommand === '/menu') {
         await db.upsertSession(chatId, user.id, 'idle', 'start', {});
@@ -666,7 +689,7 @@ function getValidHistory(session: { draft_payload?: any } | null): ChatTurn[] {
   if (raw.length === 0) return [];
   const lastTs = Date.parse(raw[raw.length - 1]?.timestamp || '');
   if (!Number.isFinite(lastTs) || Date.now() - lastTs > 15 * 60 * 1000) return [];
-  return raw.slice(-8);
+  return raw.slice(-4);
 }
 
 async function handleAiMessage(
@@ -675,14 +698,15 @@ async function handleAiMessage(
   user: BotDbUser,
   text: string,
   session: { draft_payload?: any } | null,
-  requestOrigin?: string
+  requestOrigin?: string,
+  audio?: AudioInput
 ) {
   const model = (await db.getAiModel()) || DEFAULT_AI_MODEL;
   const history = getValidHistory(session);
 
   let parsed;
   try {
-    parsed = await parseUserIntent(text, { model, history });
+    parsed = await parseUserIntent(text, { model, history, audio });
   } catch (err) {
     if (err instanceof AiNotConfiguredError) {
       await sendMessage(
@@ -700,15 +724,20 @@ async function handleAiMessage(
     return;
   }
 
-  const { intent, data } = parsed;
+  const { intent, data, transcript } = parsed;
+  const effectiveUserText = transcript || text || '[Voice Note]';
+
+  if (audio && transcript) {
+    await sendMessage(chatId, `🎙️ <i>"${esc(transcript)}"</i>`);
+  }
 
   if (intent === 'clarify') {
     const now = new Date().toISOString();
     const nextHistory: ChatTurn[] = [
       ...history,
-      { role: 'user' as const, text, timestamp: now },
+      { role: 'user' as const, text: effectiveUserText, timestamp: now },
       { role: 'assistant' as const, text: String(data.replyMessage || ''), timestamp: now },
-    ].slice(-8);
+    ].slice(-4);
     await db.upsertSession(chatId, user.id, 'idle', 'start', { chatHistory: nextHistory });
     await sendMessage(chatId, `💬 ${esc(data.replyMessage)}`);
     return;

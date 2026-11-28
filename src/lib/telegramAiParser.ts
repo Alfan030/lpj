@@ -25,7 +25,13 @@ export type AiIntent =
 export interface ParsedIntent {
   intent: AiIntent;
   data: Record<string, any>;
+  transcript?: string;
   modelUsed: string;
+}
+
+export interface AudioInput {
+  base64: string;
+  mimeType: string;
 }
 
 export class AiNotConfiguredError extends Error {
@@ -73,7 +79,9 @@ export function getGeminiApiKeys(): string[] {
 }
 
 const SYSTEM_PROMPT = `Kamu adalah asisten input data untuk LontarERP (ERP akuntansi perusahaan Indonesia).
-Ubah pesan bebas pengguna menjadi SATU intent JSON. Balas HANYA JSON dengan bentuk {"intent": "...", "data": {...}}.
+Ubah pesan bebas (teks atau audio/voice note) pengguna menjadi SATU intent JSON.
+Balas HANYA JSON dengan bentuk {"intent": "...", "data": {...}, "transcript": "..."}.
+Jika input berupa suara/audio, tulis hasil transkripsi ucapan pengguna secara akurat di field "transcript", lalu ekstrak intent & data dari ucapan tersebut. Jika input berupa teks biasa, kosongkan "transcript".
 Semua nominal dalam Rupiah sebagai angka bulat tanpa pemisah (contoh "1,5 juta" menjadi 1500000, "50rb" menjadi 50000).
 Tanggal berformat YYYY-MM-DD. Jika pengguna menyebut "hari ini" atau tidak menyebut tanggal, kosongkan field tanggal.
 
@@ -316,16 +324,32 @@ async function callGemini(
   apiKey: string,
   userText: string,
   today: string,
-  history: ChatTurn[]
+  history: ChatTurn[],
+  audio?: AudioInput
 ): Promise<string> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), 25000);
+  const userParts: Record<string, unknown>[] = [];
+  if (audio) {
+    userParts.push({
+      inlineData: {
+        mimeType: audio.mimeType,
+        data: audio.base64,
+      },
+    });
+  }
+  userParts.push({
+    text:
+      userText ||
+      'Transkripsikan pesan suara ini ke field "transcript", lalu ekstrak intent & data JSON LontarERP yang sesuai.',
+  });
+
   const contents = [
     ...history.map((h) => ({
       role: h.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: h.text }],
     })),
-    { role: 'user', parts: [{ text: userText }] },
+    { role: 'user', parts: userParts },
   ];
   try {
     const res = await fetch(
@@ -366,12 +390,12 @@ function parseJsonLoose(text: string): any {
  */
 export async function parseUserIntent(
   text: string,
-  options: { model?: string | null; today?: string; history?: ChatTurn[] } = {}
+  options: { model?: string | null; today?: string; history?: ChatTurn[]; audio?: AudioInput } = {}
 ): Promise<ParsedIntent> {
   const keys = getGeminiApiKeys();
   if (keys.length === 0) throw new AiNotConfiguredError();
 
-  const history = (options.history || []).slice(-8);
+  const history = (options.history || []).slice(-4);
   const today = options.today || new Date().toISOString().split('T')[0];
   const models = Array.from(
     new Set([options.model || DEFAULT_AI_MODEL, FALLBACK_AI_MODEL])
@@ -381,10 +405,14 @@ export async function parseUserIntent(
   for (const model of models) {
     for (let i = 0; i < keys.length; i++) {
       try {
-        const raw = await callGemini(model, keys[i], text, today, history);
+        const raw = await callGemini(model, keys[i], text, today, history, options.audio);
         const parsed = parseJsonLoose(raw);
         const clean = sanitizeIntent(parsed?.intent, parsed?.data);
-        return { ...clean, modelUsed: model };
+        const transcript =
+          typeof parsed?.transcript === 'string' && parsed.transcript.trim()
+            ? parsed.transcript.trim()
+            : undefined;
+        return { ...clean, transcript, modelUsed: model };
       } catch (err) {
         lastError = err;
         const status = err instanceof GeminiHttpError ? err.status : 0;

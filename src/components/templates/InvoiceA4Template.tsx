@@ -209,7 +209,7 @@ export function InvoiceA4Template({
       <div className="flex border border-t-0 border-[#262e38] text-[11.5px]">
         <div className="flex-1 p-2 border-r border-[#262e38]">
           <p className="italic">TERBILANG :</p>
-          <p className="font-bold italic mt-1"># {calc.terbilang || 'Nol Rupiah'} #</p>
+          <p className="font-bold italic mt-1">{calc.terbilang || 'Nol Rupiah'}</p>
         </div>
         <div className="w-[236px] flex flex-col">
           <div className="flex border-b border-[#262e38]">
@@ -241,9 +241,9 @@ export function InvoiceA4Template({
         </div>
       </div>
 
-      {/* Kotak Bawah Menyatu: Rekening Bank + Tanda Tangan President Director */}
-      <div className="border border-t-0 border-[#262e38] px-6 py-3 text-[11.5px] flex flex-col justify-between min-h-[190px]">
-        <div>
+      {/* Kotak Bawah Menyatu: Rekening Bank (dengan garis horizontal penuh) + Tanda Tangan President Director */}
+      <div className="border border-t-0 border-[#262e38] text-[11.5px] flex flex-col justify-between min-h-[190px]">
+        <div className="px-6 py-2.5 border-b border-[#262e38]">
           <p>Pembayaran ditransfer ke Rekening :</p>
           <div className="flex items-center mt-0.5">
             <span className="w-14 font-bold italic">
@@ -261,24 +261,26 @@ export function InvoiceA4Template({
           </div>
         </div>
 
-        <div className="w-44 text-center mt-3">
-          <p>Hormat Kami</p>
-          <div className="h-16 flex items-center justify-center my-1">
-            {ttdUrl ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img
-                src={ttdUrl}
-                alt="Tanda tangan Direktur"
-                width={120}
-                height={64}
-                className="max-h-16 w-auto object-contain mix-blend-multiply"
-              />
-            ) : null}
+        <div className="px-6 py-3">
+          <div className="w-44 text-center">
+            <p>Hormat Kami</p>
+            <div className="h-16 flex items-center justify-center my-1">
+              {ttdUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={ttdUrl}
+                  alt="Tanda tangan Direktur"
+                  width={120}
+                  height={64}
+                  className="max-h-16 w-auto object-contain mix-blend-multiply"
+                />
+              ) : null}
+            </div>
+            <p className="font-bold border-b border-[#0f172a] inline-block px-3">
+              ( {companySettings.director_name || 'M. SOLEH'} )
+            </p>
+            <p className="text-[11px] mt-0.5">President Director</p>
           </div>
-          <p className="font-bold border-b border-[#0f172a] inline-block px-3">
-            ( {companySettings.director_name || 'M. SOLEH'} )
-          </p>
-          <p className="text-[11px] mt-0.5">President Director</p>
         </div>
       </div>
     </div>

@@ -38,7 +38,7 @@ export function SuratJalanA4Template({
       : format(poDate, 'dd MMMM yyyy', { locale: id })
     : '-';
 
-  const totalRows = Math.max(14, items.length);
+  const totalRows = Math.max(9, items.length);
   const clientDisplay = client?.nama
     ? toSmartTitleCase(client.nama).toUpperCase()
     : 'NAMA KLIEN';
@@ -49,74 +49,74 @@ export function SuratJalanA4Template({
   return (
     <div
       id="surat-jalan-a4-template"
-      className="lpj-a4-page bg-white text-[#0f172a]"
+      className="lpj-sj-page bg-white text-[#0f172a]"
       style={{ margin: '0 auto', fontFamily: 'Arial, Helvetica, sans-serif' }}
     >
       {/* Bagian Atas: Kop + Kepada Yth. (kiri) & SURAT JALAN + Order Purchase (kanan) */}
-      <div className="flex justify-between items-start mb-3">
-        <div className="w-[56%]">
-          <div className="flex items-start gap-3 mb-5">
+      <div className="flex justify-between items-start mb-1.5">
+        <div className="w-[58%]">
+          <div className="flex items-start gap-2.5 mb-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo-lontar.png"
               alt={`Logo ${companySettings.company_name}`}
-              width={60}
-              height={60}
-              className="w-[60px] h-[60px] object-contain shrink-0"
+              width={46}
+              height={46}
+              className="w-[46px] h-[46px] object-contain shrink-0"
             />
-            <div className="flex flex-col leading-snug" style={{ color: '#1c3b73' }}>
-              <h2 className="text-[17px] font-extrabold uppercase leading-tight">
+            <div className="flex flex-col leading-tight" style={{ color: '#1c3b73' }}>
+              <h2 className="text-[15px] font-extrabold uppercase leading-tight">
                 {(companySettings.company_name || 'PT. LONTAR PRATAMA JAYA').toUpperCase()}
               </h2>
-              <p className="text-[11px]">
+              <p className="text-[10px]">
                 {companySettings.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya'}
               </p>
-              <p className="text-[11px]">
+              <p className="text-[10px]">
                 {phoneText.startsWith('Telp') ? phoneText : `Telp. ${phoneText}`}
               </p>
-              <p className="text-[11px]">
+              <p className="text-[10px]">
                 {emailText.startsWith('E-mail') ? emailText : `E-mail : ${emailText}`}
               </p>
             </div>
           </div>
 
-          <div className="text-[12px]">
+          <div className="text-[11px] leading-snug">
             <p className="font-bold">Kepada Yth.</p>
-            <p className="font-bold mt-0.5 pb-0.5 border-b border-[#64748b] max-w-[300px]">
+            <p className="font-bold border-b border-[#64748b] max-w-[330px] truncate">
               {clientDisplay}
             </p>
-            <p className="text-[11.5px] mt-1 pb-0.5 border-b border-[#64748b] max-w-[300px]">
+            <p className="text-[10.5px] border-b border-[#64748b] max-w-[330px] truncate">
               {clientAddr}
             </p>
           </div>
         </div>
 
-        <div className="w-[41%] pl-3 pt-1 text-[12px]">
-          <h3 className="text-[18px] font-bold uppercase underline tracking-wide ml-6 mb-2">
+        <div className="w-[40%] pl-3 text-[11px] leading-snug">
+          <h3 className="text-[16px] font-bold uppercase underline tracking-wide ml-5 mb-1">
             SURAT JALAN
           </h3>
-          <table className="text-[12px] mb-4">
+          <table className="text-[11px] mb-1.5">
             <tbody>
               <tr>
-                <td className="w-16 py-0.5">No</td>
+                <td className="w-14">No</td>
                 <td>: {suratNo || '-'}</td>
               </tr>
               <tr>
-                <td className="py-0.5">Tanggal</td>
+                <td>Tanggal</td>
                 <td>: {formattedDate}</td>
               </tr>
             </tbody>
           </table>
 
-          <p className="font-bold text-[12.5px] mb-1">Order Purchase</p>
-          <table className="text-[12px]">
+          <p className="font-bold text-[11.5px]">Order Purchase</p>
+          <table className="text-[11px]">
             <tbody>
               <tr>
-                <td className="w-16 py-0.5">No</td>
+                <td className="w-14">No</td>
                 <td>: {poNumber || '-'}</td>
               </tr>
               <tr>
-                <td className="py-0.5">Tanggal</td>
+                <td>Tanggal</td>
                 <td>: {formattedPoDate}</td>
               </tr>
             </tbody>
@@ -124,20 +124,20 @@ export function SuratJalanA4Template({
         </div>
       </div>
 
-      <p className="text-[12px] mb-2">
+      <p className="text-[10.5px] mb-1">
         Bersama ini kami kirimkan sejumlah barang berikut ini :
       </p>
 
-      {/* Tabel Tepat 3 Kolom (No | Qty | Nama Barang) dengan 14 Baris Tetap Penuh */}
-      <div className="lpj-fixed-table-wrap mb-4">
-        <table className="w-full border-collapse text-[12px]">
+      {/* Tabel 3 Kolom Fixed-Height 9 Baris Penuh untuk Kertas 3-Ply 240x140mm */}
+      <div className="lpj-sj-table-wrap mb-1.5">
+        <table className="w-full border-collapse text-[11px]">
           <colgroup>
-            <col style={{ width: '48px' }} />
-            <col style={{ width: '108px' }} />
+            <col style={{ width: '44px' }} />
+            <col style={{ width: '104px' }} />
             <col />
           </colgroup>
           <thead style={{ backgroundColor: '#d6e6f5' }}>
-            <tr className="font-bold text-center border-b border-[#262e38] h-8">
+            <tr className="font-bold text-center border-b border-[#262e38] h-6">
               <th className="border-r border-[#262e38]">No</th>
               <th className="border-r border-[#262e38]">Qty</th>
               <th>Nama Barang</th>
@@ -148,14 +148,18 @@ export function SuratJalanA4Template({
               const it = items[r];
               const hasItem = Boolean(it && it.nama && it.nama.trim());
               return (
-                <tr key={r} className="border-b border-[#262e38]" style={{ height: `${100 / totalRows}%` }}>
+                <tr
+                  key={r}
+                  className="border-b border-[#262e38]"
+                  style={{ height: `${100 / totalRows}%` }}
+                >
                   <td className="border-r border-[#262e38] text-center px-1">
                     {hasItem ? r + 1 : '\u00A0'}
                   </td>
-                  <td className="border-r border-[#262e38] px-2.5">
+                  <td className="border-r border-[#262e38] px-2">
                     {hasItem ? `${it.qty} ${toSmartTitleCase(it.satuan || 'Pcs')}` : '\u00A0'}
                   </td>
-                  <td className="px-3">
+                  <td className="px-2.5 truncate">
                     {hasItem ? toSmartTitleCase(it.nama) : '\u00A0'}
                   </td>
                 </tr>
@@ -171,30 +175,32 @@ export function SuratJalanA4Template({
       </div>
 
       {/* Footer 2 Kolom: Hormat Kami (kiri) & Penerima (kanan) */}
-      <div className="flex justify-between items-start px-8 pt-1 pb-2 text-[12.5px]">
-        <div className="w-40 text-center">
+      <div className="flex justify-between items-start px-8 pt-0.5 text-[11px]">
+        <div className="w-36 text-center">
           <p>Hormat Kami</p>
-          <div className="h-16 flex items-center justify-center my-1">
+          <div className="h-10 flex items-center justify-center my-0.5">
             {ttdUrl ? (
               /* eslint-disable-next-line @next/next/no-img-element */
               <img
                 src={ttdUrl}
                 alt="Tanda tangan pengirim"
-                width={120}
-                height={60}
-                className="max-h-16 w-auto object-contain mix-blend-multiply"
+                width={96}
+                height={40}
+                className="max-h-10 w-auto object-contain mix-blend-multiply"
               />
             ) : null}
           </div>
-          <div className="border-b border-[#0f172a] w-36 mx-auto" />
+          <div className="border-b border-[#0f172a] w-32 mx-auto" />
         </div>
 
-        <div className="w-40 text-center">
+        <div className="w-36 text-center">
           <p>Penerima</p>
-          <div className="h-16 flex items-end justify-center my-1">
-            {penerima ? <span className="font-semibold text-[12px]">{toSmartTitleCase(penerima)}</span> : null}
+          <div className="h-10 flex items-end justify-center my-0.5">
+            {penerima ? (
+              <span className="font-semibold text-[10.5px]">{toSmartTitleCase(penerima)}</span>
+            ) : null}
           </div>
-          <div className="border-b border-[#0f172a] w-36 mx-auto" />
+          <div className="border-b border-[#0f172a] w-32 mx-auto" />
         </div>
       </div>
     </div>
