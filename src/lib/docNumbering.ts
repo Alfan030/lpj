@@ -9,6 +9,8 @@ const UPPERCASE_TOKENS = new Set([
   'PPN', 'PPH', 'NPWP', 'NIK', 'PIC', 'ATK', 'HVS',
   'A3', 'A4', 'A5', 'F4', 'BCA', 'BRI', 'BNI', 'BSI',
   'LPJ', 'PO', 'DO', 'SJ', 'INV', 'SPH', 'PCS', 'QTY', 'HR',
+  'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
+  'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX',
 ]);
 
 const ROMAN_MONTHS = [
@@ -115,12 +117,12 @@ export function extractSequenceFromDocNumber(docNumber: string): number {
   const parts = raw.split('/').map((p) => p.trim()).filter(Boolean);
   if (parts.length >= 4 && /^\d{1,4}$/.test(parts[1])) {
     const n = parseInt(parts[1], 10);
-    return n >= 1 && n <= 9999 ? n : 0;
+    return n >= 1 && n < 2000 ? n : 0;
   }
   const head = parts[0] || '';
   if (/^\d{6,}$/.test(head)) {
     const n = parseInt(head.slice(4), 10);
-    return n >= 1 && n <= 9999 ? n : 0;
+    return n >= 1 && n < 2000 ? n : 0;
   }
   return 0;
 }

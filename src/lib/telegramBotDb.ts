@@ -5,7 +5,7 @@ import { terbilangRupiah } from '@/lib/terbilang';
 import type { RenderDocPayload } from '@/lib/documentRenderer';
 import { formatOfficialDocNumber, extractSequenceFromDocNumber } from '@/lib/docNumbering';
 import { newActivationToken, normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
-import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
+import { toSmartTitleCase, toUpperCode, formatItemDescription } from '@/lib/textFormat';
 import { lookupClientByName } from '@/lib/clientLookup';
 
 export interface BotDbUser {
@@ -374,8 +374,8 @@ export const supabaseBotDb: BotDbAdapter = {
 
     const formattedItems = (payload.items || []).map((it: any, idx: number) => ({
       ...it,
-      description: toSmartTitleCase(it.description || ''),
-      unit: toSmartTitleCase(it.unit || 'Pcs') || 'Pcs',
+      description: formatItemDescription(it.description || ''),
+      unit: String(it.unit || 'PCS').trim().toUpperCase() || 'PCS',
       notes: it.notes ? toSmartTitleCase(it.notes) : undefined,
       ...(idx === 0
         ? {
@@ -606,9 +606,9 @@ export const supabaseBotDb: BotDbAdapter = {
         webDocId = Number(insertedDoc.id);
         const lineRows = draft.items.map((it) => ({
           document_id: webDocId,
-          nama_barang_jasa: toSmartTitleCase(it.description),
+          nama_barang_jasa: formatItemDescription(it.description),
           qty: it.qty,
-          satuan: toSmartTitleCase(it.unit || 'Pcs') || 'Pcs',
+          satuan: String(it.unit || 'PCS').trim().toUpperCase() || 'PCS',
           keterangan: it.notes ? toSmartTitleCase(it.notes) : null,
           harga_satuan: it.unitPrice,
           diskon_item: 0,

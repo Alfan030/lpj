@@ -1,3 +1,5 @@
+import { readFileSync, promises as fs } from 'fs';
+import path from 'path';
 import React from 'react';
 import { ImageResponse } from '@vercel/og';
 import { toSmartTitleCase, formatItemDescription, splitAddressForUnderline } from '@/lib/docNumbering';
@@ -83,6 +85,33 @@ export async function generateApprovedPdfBytes(doc: RenderDocPayload): Promise<U
   return generateOfficialA4Pdf(officialPayload);
 }
 
+type OgFont = { name: string; data: ArrayBuffer; weight: 400 | 700; style: 'normal' };
+let cachedSerifFonts: OgFont[] | null = null;
+
+function getSerifFonts(): OgFont[] {
+  if (cachedSerifFonts) return cachedSerifFonts;
+  const loaded: OgFont[] = [];
+  const loadOne = (fileName: string, weight: 400 | 700) => {
+    try {
+      const buf = readFileSync(path.join(process.cwd(), 'public', 'fonts', fileName));
+      if (buf.byteLength > 0) {
+        loaded.push({
+          name: 'Times New Roman',
+          data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+          weight,
+          style: 'normal',
+        });
+      }
+    } catch {
+      // Fallback jika font lokal tidak tersedia
+    }
+  };
+  loadOne('Tinos-Regular.ttf', 400);
+  loadOne('Tinos-Bold.ttf', 700);
+  cachedSerifFonts = loaded;
+  return loaded;
+}
+
 /**
  * Render Preview A4 800x1131 yang 100% mengikuti susunan `generateOfficialA4Pdf()`.
  */
@@ -90,6 +119,7 @@ export function createDocumentImageResponse(
   doc: RenderDocPayload,
   branding?: CompanyBrandingAssets
 ): ImageResponse {
+  const serifFonts = getSerifFonts();
   const isSj = doc.docType === 'surat_jalan';
   const isSp = doc.docType === 'penawaran';
   const formattedDate = formatDateIndo(doc.docDate);
@@ -190,15 +220,16 @@ export function createDocumentImageResponse(
               React.createElement(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', color: '#1c3b73' } },
-                React.createElement('div', { style: { fontSize: 15, fontWeight: 800, display: 'flex' } }, compName),
+                React.createElement('div', { style: { fontSize: 17, fontWeight: 700, display: 'flex' } }, compName),
                 React.createElement('div', { style: { fontSize: 10, display: 'flex' } }, compAddr),
-                React.createElement('div', { style: { fontSize: 10, display: 'flex' } }, `Telp. ${compPhone} | E-mail : ${compEmail}`)
+                React.createElement('div', { style: { fontSize: 10, display: 'flex' } }, compPhone.startsWith('Telp') ? compPhone : `Telp. ${compPhone}`),
+                React.createElement('div', { style: { fontSize: 10, display: 'flex' } }, compEmail.startsWith('E-mail') ? compEmail : `E-mail : ${compEmail}`)
               )
             ),
             React.createElement('div', { style: { fontSize: 11, fontWeight: 700, display: 'flex' } }, 'Kepada Yth.'),
             React.createElement(
               'div',
-              { style: { fontSize: 11, fontWeight: 700, borderBottom: '1px solid #64748b', width: 320, display: 'flex' } },
+              { style: { fontSize: 11, fontWeight: 700, maxWidth: 340, display: 'flex' } },
               clientUpper
             ),
             React.createElement(
@@ -213,7 +244,7 @@ export function createDocumentImageResponse(
             { style: { display: 'flex', flexDirection: 'column', width: '39%', fontSize: 11 } },
             React.createElement(
               'div',
-              { style: { fontSize: 20, fontWeight: 800, textDecoration: 'underline', marginLeft: 18, marginBottom: 4, display: 'flex' } },
+              { style: { fontSize: 20, fontWeight: 700, textDecoration: 'underline', marginLeft: 18, marginBottom: 4, display: 'flex' } },
               'SURAT JALAN'
             ),
             React.createElement(
@@ -315,7 +346,7 @@ export function createDocumentImageResponse(
           )
         )
       ),
-      { width: 907, height: 529 }
+      { width: 907, height: 529, ...(serifFonts.length ? { fonts: serifFonts } : {}) }
     );
   }
 
@@ -595,7 +626,7 @@ export function createDocumentImageResponse(
             )
           )
     ),
-    { width: 800, height: 1131 }
+    { width: 800, height: 1131, ...(serifFonts.length ? { fonts: serifFonts } : {}) }
   );
 }
 

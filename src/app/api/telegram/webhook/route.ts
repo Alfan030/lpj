@@ -727,7 +727,7 @@ async function buildPreviewImageWithFallback(
 async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUser, input: DraftInput) {
   const normalizedItems = input.items.map((it) => ({
     ...it,
-    description: toSmartTitleCase(it.description || ''),
+    description: formatItemDescription(it.description || ''),
     unit: (it.unit || 'PCS').trim().toUpperCase() || 'PCS',
     notes: it.notes ? toSmartTitleCase(it.notes) : undefined,
   }));
