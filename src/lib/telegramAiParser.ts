@@ -35,6 +35,12 @@ export interface AudioInput {
   mimeType: string;
 }
 
+export interface UnitPriceAdjustment {
+  mode: 'percent' | 'fixed';
+  value: number;
+  targetItemKeyword?: string | null;
+}
+
 export class AiNotConfiguredError extends Error {
   constructor() {
     super('GEMINI_API_KEY belum dikonfigurasi di environment.');
@@ -88,10 +94,10 @@ Semua nominal dalam Rupiah sebagai angka bulat tanpa pemisah (contoh "1,5 juta" 
 Tanggal berformat YYYY-MM-DD. Jika pengguna menyebut "hari ini" atau tidak menyebut tanggal, kosongkan field tanggal.
 
 Intent yang tersedia:
-- create_invoice: {clientName?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, poNumber?, poDate?, salesDiscount?, includePpn?, notes?}
+- create_invoice: {clientName?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, poNumber?, poDate?, salesDiscount?, includePpn?, notes?}
 - create_surat_jalan: {clientName?, items?:[{description, qty, unit?}], sourceDocNumber?, useLastApprovedDoc?, poNumber?, poDate?, deliveryAddress?, deliveryDate?, notes?}
-- create_penawaran: {clientName?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, validDays?, includePpn?, notes?}
-- update_draft: {clientName?, items?:[{description, qty, unit?, unitPrice}], poNumber?, poDate?, salesDiscount?, includePpn?, notes?}  (dipakai HANYA bila ada DRAFT DOKUMEN AKTIF yang belum di-approve dan pengguna ingin menambah item, menghapus/mengubah item, mengubah satuan/qty/harga/diskon, mengubah klien, atau menambahkan No. PO & Tanggal PO; kembalikan daftar "items" LENGKAP hasil penggabungan draft aktif + revisi terbaru)
+- create_penawaran: {clientName?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, validDays?, includePpn?, notes?}
+- update_draft: {clientName?, items?:[{description, qty, unit?, unitPrice}], unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, poNumber?, poDate?, salesDiscount?, includePpn?, notes?}  (dipakai HANYA bila ada DRAFT DOKUMEN AKTIF yang belum di-approve dan pengguna ingin menambah item, menghapus/mengubah item, mengubah satuan/qty/harga/diskon, mengubah klien, atau menambahkan No. PO & Tanggal PO; kembalikan daftar "items" LENGKAP hasil penggabungan draft aktif + revisi terbaru)
 - record_payment: {docNumber?, clientName?, amountPaid, paymentDate?, paymentMethod?, pph23Withheld?, bupotNumber?}  (pelunasan invoice)
 - record_cash_tx: {txType:"income"|"expense", amount, categoryAccountCode?, description, txDate?, fiscalTag?:"promosi"|"entertainment"|"natura"|"sanksi"|null}  (kas & bank)
 - create_fixed_asset: {assetName, acquisitionDate, acquisitionCost, commercialLifeYears, fiscalGroup:"kelompok_1"|"kelompok_2"|"kelompok_3"|"kelompok_4"|"bangunan_permanen"|"bangunan_non_permanen"}
@@ -105,6 +111,12 @@ Intent yang tersedia:
 Aturan:
 - AUTO-COPY ANTAR DOKUMEN: Jika pengguna menyebut nomor dokumen sumber (misal "INV/0002/LPJ-GAD/XI/2026", "SPH/...", "SJ/...") seperti "buatkan surat jalannya dari INV/0002/LPJ-GAD/XI/2026", WAJIB isi "sourceDocNumber" dengan nomor tersebut dan JANGAN pakai clarify walau item/klien tidak diulang.
 - Jika pengguna berkata singkat "buatkan surat jalannya", "lanjut surat jalan", "jadikan invoice", atau menyebut nama klien untuk menyalin dari dokumen terakhirnya tanpa menulis ulang item, set "useLastApprovedDoc": true (dan "clientName" bila disebut) dan JANGAN pakai clarify.
+- MODIFIKASI HARGA SATUAN ("unitPriceAdjustment"): Saat menyalin dokumen (create_penawaran / create_invoice) atau merevisi draft (update_draft), jika pengguna meminta penyesuaian harga satuan relatif dalam persen atau nominal Rupiah:
+  • Contoh "kurangi 50% dari harga per satuannya" atau "diskon harga satuan 50%" -> unitPriceAdjustment: {"mode": "percent", "value": -50, "targetItemKeyword": null}
+  • Contoh "naikkan 10%" atau "markup 15%" -> unitPriceAdjustment: {"mode": "percent", "value": 10, "targetItemKeyword": null}
+  • Contoh "potong 5000 per pcs" -> unitPriceAdjustment: {"mode": "fixed", "value": -5000, "targetItemKeyword": null}
+  • Jika hanya untuk barang tertentu (misal "naikkan harga kertas 10%"), isi "targetItemKeyword": "kertas". Jika untuk semua item, isi null.
+  • Saat memakai "unitPriceAdjustment" pada salin dokumen atau update_draft tanpa mengubah daftar barang lain, KOSONGKAN "items" agar server menghitung perubahan harga satuan secara presisi dari data asli (jangan dihitung dua kali).
 - WAJIB ekstrak field "unit" untuk setiap item pada create_invoice, create_surat_jalan, create_penawaran, dan update_draft sesuai ucapan/ketikan pengguna (misal "Paket", "Ctn", "Rim", "Dus", "Box", "Rol", "Set", "Unit", "Kg"). Isi "Pcs" HANYA jika pengguna sama sekali tidak menyebut satuan.
 - Jika ada DRAFT DOKUMEN AKTIF di konteks dan pengguna mengirim revisi/tambahan (misal "tambah 2 box tinta @100rb", "ganti satuan jadi paket", "tambah no PO PO-001"), WAJIB gunakan intent "update_draft" dan kembalikan items LENGKAP hasil penggabungan draft sebelumnya + revisi terbaru.
 - Perhatikan RIWAYAT PERCAKAPAN yang dikirim sebelum pesan terbaru. Jika kamu sebelumnya bertanya data yang kurang (misal nama klien) lalu pengguna menjawab singkat (misal "PT Maju Jaya Abadi"), anggap itu jawaban atas pertanyaan tersebut: gabungkan dengan data di pesan-pesan sebelumnya (klien, item, harga) dan keluarkan intent LENGKAP yang sedang dibahas. Jangan menebak intent lain seperti create_product.
@@ -141,6 +153,37 @@ function clarify(msg: string): { intent: AiIntent; data: Record<string, any> } {
   return { intent: 'clarify', data: { replyMessage: msg } };
 }
 
+function toSignedNumber(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v === 'string') {
+    const cleaned = v.trim().replace(/\s+/g, '').replace(/%/g, '');
+    if (!cleaned) return 0;
+    const neg = cleaned.startsWith('-');
+    const numPart = cleaned
+      .replace(/^[+-]/, '')
+      .replace(/\.(?=\d{3}(?:\D|$))/g, '')
+      .replace(',', '.');
+    const n = Number(numPart);
+    if (!Number.isFinite(n)) return 0;
+    return neg ? -n : n;
+  }
+  return 0;
+}
+
+function sanitizeUnitPriceAdjustment(raw: unknown): UnitPriceAdjustment | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const mode = r.mode === 'percent' || r.mode === 'fixed' ? r.mode : undefined;
+  const value = toSignedNumber(r.value);
+  if (!mode || value === 0) return undefined;
+  const kw = toStr(r.targetItemKeyword);
+  return {
+    mode,
+    value,
+    targetItemKeyword: kw ? kw : null,
+  };
+}
+
 function cleanItems(raw: unknown, withPrice: boolean) {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -166,6 +209,7 @@ export function sanitizeIntent(
     case 'create_penawaran': {
       const sourceDocNumber = toUpperCode(toStr(d.sourceDocNumber));
       const useLastApprovedDoc = Boolean(d.useLastApprovedDoc);
+      const unitPriceAdjustment = sanitizeUnitPriceAdjustment(d.unitPriceAdjustment);
       const clientName = toSmartTitleCase(toStr(d.clientName));
       const items = cleanItems(d.items, true);
       if (!sourceDocNumber && !useLastApprovedDoc) {
@@ -179,6 +223,7 @@ export function sanitizeIntent(
         data: {
           sourceDocNumber: sourceDocNumber || undefined,
           useLastApprovedDoc,
+          unitPriceAdjustment,
           clientName,
           items,
           poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,
@@ -192,11 +237,13 @@ export function sanitizeIntent(
     }
     case 'update_draft': {
       const items = Array.isArray(d.items) ? cleanItems(d.items, true) : undefined;
+      const unitPriceAdjustment = sanitizeUnitPriceAdjustment(d.unitPriceAdjustment);
       return {
         intent: 'update_draft',
         data: {
           clientName: d.clientName ? toSmartTitleCase(toStr(d.clientName)) : undefined,
           items: items && items.length > 0 ? items : undefined,
+          unitPriceAdjustment,
           poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,
           poDate: toDate(d.poDate),
           salesDiscount: d.salesDiscount != null ? toMoney(d.salesDiscount) : undefined,

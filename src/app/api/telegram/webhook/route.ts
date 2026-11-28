@@ -19,6 +19,7 @@ import {
   type AiIntent,
   type AudioInput,
   type ChatTurn,
+  type UnitPriceAdjustment,
 } from '@/lib/telegramAiParser';
 import { AI_MODELS, DEFAULT_AI_MODEL, aiModelLabel, isValidAiModel } from '@/lib/aiModels';
 import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
@@ -324,7 +325,15 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             lastApprovedDocId: draftId,
           });
 
-          const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForExport.docNumber)}</code>\nKlien: ${esc(docForExport.clientName)}${docForExport.poNumber ? `\nPO: <code>${esc(docForExport.poNumber)}</code>` : ''}\nTotal: <b>${fmtRp(docForExport.grandTotal)}</b>`;
+          const approvedTotalLine =
+            docForExport.docType === 'surat_jalan'
+              ? ''
+              : docForExport.docType === 'penawaran'
+              ? docForExport.ppnAmount > 0
+                ? `\nSub Total (Exclude PPN): <b>${fmtRp(docForExport.subtotal)}</b>`
+                : `\nSub Total: <b>${fmtRp(docForExport.subtotal)}</b>`
+              : `\nTotal: <b>${fmtRp(docForExport.grandTotal)}</b>`;
+          const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForExport.docNumber)}</code>\nKlien: ${esc(docForExport.clientName)}${docForExport.poNumber ? `\nPO: <code>${esc(docForExport.poNumber)}</code>` : ''}${approvedTotalLine}`;
           const baseFileName = docForExport.docNumber.replace(/[\/\\]+/g, '-');
 
           const { generateOfficialA4Pdf, toOfficialDocPayload } = await import(
@@ -831,17 +840,26 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
   });
 
   const isSj = input.docType === 'surat_jalan';
+  const isSp = input.docType === 'penawaran';
   const buttons: InlineButton[][] = [
     [{ text: '✅ Approve, Simpan & Kirim PDF + Excel', callback_data: `approve:${draftId}` }],
     [{ text: '🗑️ Batalkan Draft', callback_data: 'cancel' }],
   ];
   const extra = (input.extraLines || []).filter(Boolean).map(esc);
 
+  const captionTotalLine = isSj
+    ? ''
+    : isSp
+    ? doc.ppnAmount > 0
+      ? `\nSub Total (Exclude PPN): <b>${fmtRp(doc.subtotal)}</b>`
+      : `\nSub Total: <b>${fmtRp(doc.subtotal)}</b>`
+    : `\nTotal: <b>${fmtRp(doc.grandTotal)}</b>`;
+
   const caption =
     `🖼️ <b>Preview Dokumen (Draft)</b>\nNo: <code>${esc(docNumber)}</code>\nKlien: ${esc(doc.clientName)}` +
     (doc.clientAddress && doc.clientAddress !== '-' ? `\nAlamat: ${esc(doc.clientAddress)}` : '') +
     (doc.poNumber ? `\nPO: <code>${esc(doc.poNumber)}</code>` : '') +
-    (isSj ? '' : `\nTotal: <b>${fmtRp(doc.grandTotal)}</b>`) +
+    captionTotalLine +
     `\n\n<i>Ketik/kirim suara jika ingin merevisi item, satuan, harga, atau PO, lalu tekan Approve bila sudah sesuai.</i>`;
 
   let photoSent = false;
@@ -870,6 +888,10 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
   );
   const totals = isSj
     ? ''
+    : isSp
+    ? doc.ppnAmount > 0
+      ? `\n\n<b>Sub Total (Exclude PPN): ${fmtRp(doc.subtotal)}</b>`
+      : `\n\n<b>Sub Total: ${fmtRp(doc.subtotal)}</b>`
     : `\n\nSubtotal: ${fmtRp(doc.subtotal)}` +
       (doc.salesDiscount > 0 ? `\nDiskon: ${fmtRp(doc.salesDiscount)}` : '') +
       (doc.ppnAmount > 0 ? `\nPPN: ${fmtRp(doc.ppnAmount)}` : '') +
@@ -1011,6 +1033,37 @@ async function loadSourceDocForCopy(
   return null;
 }
 
+function applyUnitPriceAdjustment<T extends { description?: string; unitPrice: number }>(
+  items: T[],
+  adj?: UnitPriceAdjustment | null
+): { items: T[]; summaryLine?: string } {
+  if (!adj || !adj.mode || !Number.isFinite(adj.value) || adj.value === 0) {
+    return { items };
+  }
+  const kw = (adj.targetItemKeyword || '').trim().toLowerCase();
+  let touched = 0;
+  const updated = items.map((it) => {
+    const desc = String(it.description || '').toLowerCase();
+    if (kw && !desc.includes(kw)) return it;
+    touched++;
+    const currentPrice = Number(it.unitPrice) || 0;
+    const nextPrice =
+      adj.mode === 'percent'
+        ? Math.max(0, Math.round(currentPrice * (1 + adj.value / 100)))
+        : Math.max(0, Math.round(currentPrice + adj.value));
+    return { ...it, unitPrice: nextPrice };
+  });
+  if (touched === 0) return { items };
+  const label =
+    adj.mode === 'percent'
+      ? `${adj.value > 0 ? '+' : ''}${adj.value}%`
+      : `${adj.value > 0 ? '+' : '-'}${fmtRp(Math.abs(adj.value))}`;
+  return {
+    items: updated,
+    summaryLine: `💰 Penyesuaian harga satuan diterapkan (${label}${kw ? ` pada "${adj.targetItemKeyword}"` : ''}).`,
+  };
+}
+
 async function handleAiMessage(
   db: BotDbAdapter,
   chatId: number,
@@ -1121,15 +1174,30 @@ async function handleAiMessage(
       }
       const company = await db.getCompanySettings();
       const docType: DocType = currentDraft.docType;
-      const mergedItems = (
-        Array.isArray(data.items) && data.items.length > 0 ? data.items : currentDraft.items
-      ).map((i: any) => ({
-        description: i.description,
+      const aiItems = Array.isArray(data.items) && data.items.length > 0 ? data.items : null;
+      const aiAlreadyModifiedPrices =
+        Boolean(data.unitPriceAdjustment) &&
+        Boolean(aiItems) &&
+        aiItems!.length === currentDraft.items.length &&
+        aiItems!.some(
+          (it: any, idx: number) =>
+            (Number(it.unitPrice) || 0) !== (Number(currentDraft.items[idx]?.unitPrice) || 0)
+        );
+
+      let mergedItems = (aiItems || currentDraft.items).map((i: any) => ({
+        description: formatItemDescription(i.description || ''),
         qty: Number(i.qty) || 1,
         unit: String(i.unit || 'PCS').trim().toUpperCase() || 'PCS',
         unitPrice: docType === 'surat_jalan' ? 0 : Number(i.unitPrice) || 0,
         notes: data.notes || i.notes || '',
       }));
+
+      const extraLines: string[] = ['✏️ Draft diperbarui.'];
+      if (docType !== 'surat_jalan' && data.unitPriceAdjustment && !aiAlreadyModifiedPrices) {
+        const adjResult = applyUnitPriceAdjustment(mergedItems, data.unitPriceAdjustment);
+        mergedItems = adjResult.items;
+        if (adjResult.summaryLine) extraLines.push(adjResult.summaryLine);
+      }
 
       const calc = calculateInvoice({
         items: mergedItems,
@@ -1145,7 +1213,6 @@ async function handleAiMessage(
         salesDiscount: data.salesDiscount != null ? data.salesDiscount : currentDraft.salesDiscount,
       });
 
-      const extraLines: string[] = ['✏️ Draft diperbarui.'];
       for (const w of calc.warnings) extraLines.push(w);
 
       await sendDraftPreview(db, chatId, user, {
@@ -1205,9 +1272,23 @@ async function handleAiMessage(
         return;
       }
 
+      let normalizedResolvedItems = resolvedItems.map((i: any) => ({
+        description: formatItemDescription(i.description || ''),
+        qty: Number(i.qty) || 1,
+        unit: String(i.unit || 'PCS').trim().toUpperCase() || 'PCS',
+        unitPrice: docType === 'surat_jalan' ? 0 : Number(i.unitPrice) || 0,
+        notes: data.notes || i.notes || '',
+      }));
+
+      if (docType !== 'surat_jalan' && data.unitPriceAdjustment) {
+        const adjResult = applyUnitPriceAdjustment(normalizedResolvedItems, data.unitPriceAdjustment);
+        normalizedResolvedItems = adjResult.items;
+        if (adjResult.summaryLine) extraLines.push(adjResult.summaryLine);
+      }
+
       const company = await db.getCompanySettings();
       const calc = calculateInvoice({
-        items: resolvedItems,
+        items: normalizedResolvedItems,
         isPkp: company.isPkp,
         ppnMode: data.includePpn === false ? 0 : data.includePpn === true ? 11 : undefined,
         salesDiscount: data.salesDiscount,
@@ -1223,13 +1304,7 @@ async function handleAiMessage(
         clientAddress: resolvedClientAddress,
         poNumber: resolvedPoNumber,
         poDate: resolvedPoDate,
-        items: resolvedItems.map((i: any) => ({
-          description: formatItemDescription(i.description || ''),
-          qty: Number(i.qty) || 1,
-          unit: String(i.unit || 'PCS').trim().toUpperCase() || 'PCS',
-          unitPrice: docType === 'surat_jalan' ? 0 : Number(i.unitPrice) || 0,
-          notes: data.notes || i.notes || '',
-        })),
+        items: normalizedResolvedItems,
         calc,
         extraLines,
         requestOrigin,
