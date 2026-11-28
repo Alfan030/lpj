@@ -104,3 +104,71 @@ export function formatItemDescription(text: string): string {
     })
     .join(' ');
 }
+
+/**
+ * Ekstrak nomor urut (1..9999) dari nomor dokumen resmi maupun format lama.
+ * Mengabaikan angka tahun (>= 2000 pada segmen akhir) atau angka tidak valid > 9999.
+ */
+export function extractSequenceFromDocNumber(docNumber: string): number {
+  const raw = String(docNumber || '').trim();
+  if (!raw) return 0;
+  const parts = raw.split('/').map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 4 && /^\d{1,4}$/.test(parts[1])) {
+    const n = parseInt(parts[1], 10);
+    return n >= 1 && n <= 9999 ? n : 0;
+  }
+  const head = parts[0] || '';
+  if (/^\d{6,}$/.test(head)) {
+    const n = parseInt(head.slice(4), 10);
+    return n >= 1 && n <= 9999 ? n : 0;
+  }
+  return 0;
+}
+
+const CITY_OR_REGION_RE =
+  /^(?:kota|kab\.?|kabupaten|prov\.?|provinsi|surabaya|sidoarjo|mojokerto|malang|gresik|pasuruan|probolinggo|kediri|blitar|madiun|jember|banyuwangi|lamongan|tuban|bojonegoro|jakarta(?:\s+(?:pusat|utara|barat|selatan|timur))?|bogor|depok|tangerang(?:\s+selatan)?|bekasi|bandung|semarang|yogyakarta|solo|surakarta|denpasar|bali|medan|makassar|palembang|balikpapan|samarinda|batam|jawa\s+(?:timur|tengah|barat)|banten|dki\s+jakarta|diy|indonesia)\b/i;
+
+/**
+ * Memisahkan alamat menjadi:
+ * - `streetLine`: jalan / blok / kelurahan / kecamatan (TANPA underline)
+ * - `cityAndAboveLine`: Kota/Kabupaten, Provinsi, Negara (DIBERI underline tepat sepanjang teks)
+ */
+export function splitAddressForUnderline(address: string): {
+  streetLine: string;
+  cityAndAboveLine: string;
+} {
+  const raw = String(address || '').trim();
+  if (!raw || raw === '-') return { streetLine: '', cityAndAboveLine: '-' };
+
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length >= 2) {
+    return {
+      streetLine: lines.slice(0, -1).join(', '),
+      cityAndAboveLine: lines[lines.length - 1],
+    };
+  }
+
+  const parts = raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= 1) {
+    return { streetLine: '', cityAndAboveLine: raw };
+  }
+
+  const regionIdx = parts.findIndex((seg, idx) => idx > 0 && CITY_OR_REGION_RE.test(seg));
+  if (regionIdx > 0) {
+    return {
+      streetLine: parts.slice(0, regionIdx).join(', '),
+      cityAndAboveLine: parts.slice(regionIdx).join(', '),
+    };
+  }
+
+  return {
+    streetLine: parts.slice(0, -1).join(', '),
+    cityAndAboveLine: parts[parts.length - 1],
+  };
+}

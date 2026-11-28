@@ -22,7 +22,7 @@ import {
 } from '@/lib/telegramAiParser';
 import { AI_MODELS, DEFAULT_AI_MODEL, aiModelLabel, isValidAiModel } from '@/lib/aiModels';
 import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
-import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
+import { toSmartTitleCase, toUpperCode, formatItemDescription } from '@/lib/textFormat';
 import { getAdminClient } from '@/lib/supabase-admin';
 import { lookupClientByName } from '@/lib/clientLookup';
 import { terbilangRupiah } from '@/lib/terbilang';
@@ -320,7 +320,9 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           const approvedDoc = (await db.getDraftRenderPayload(draftId)) || sessionRender;
           const finalDoc = await db.approveDocument(draftId, sessionRender);
           const docForExport = finalDoc || approvedDoc!;
-          await db.upsertSession(chatId, user.id, 'idle', 'start', {});
+          await db.upsertSession(chatId, user.id, 'idle', 'start', {
+            lastApprovedDocId: draftId,
+          });
 
           const approvedCaption = `✅ <b>Dokumen Disetujui & Tersinkronisasi ke Web!</b>\nNo: <code>${esc(docForExport.docNumber)}</code>\nKlien: ${esc(docForExport.clientName)}${docForExport.poNumber ? `\nPO: <code>${esc(docForExport.poNumber)}</code>` : ''}\nTotal: <b>${fmtRp(docForExport.grandTotal)}</b>`;
           const baseFileName = docForExport.docNumber.replace(/[\/\\]+/g, '-');
@@ -890,6 +892,125 @@ function getValidHistory(session: { draft_payload?: any } | null): ChatTurn[] {
   return raw.slice(-4);
 }
 
+async function loadSourceDocForCopy(
+  db: BotDbAdapter,
+  params: { sourceDocNumber?: string; lastApprovedDocId?: string; clientName?: string }
+): Promise<{
+  docNumber: string;
+  clientName: string;
+  clientAddress?: string;
+  poNumber?: string;
+  poDate?: string;
+  items: { description: string; qty: number; unit: string; unitPrice: number; notes?: string }[];
+} | null> {
+  const admin = getAdminClient();
+  const mapTxRow = (row: any) => {
+    const rawItems = Array.isArray(row.items) ? row.items : [];
+    const meta = rawItems[0] || {};
+    return {
+      docNumber: String(row.doc_number || ''),
+      clientName: toSmartTitleCase(String(row.client_name || '')),
+      clientAddress: meta._clientAddress || undefined,
+      poNumber: meta._poNumber || undefined,
+      poDate: meta._poDate || undefined,
+      items: rawItems.map((it: any) => ({
+        description: formatItemDescription(it.description || it.nama || ''),
+        qty: Number(it.qty) || 1,
+        unit: String(it.unit || it.satuan || 'PCS').trim().toUpperCase() || 'PCS',
+        unitPrice: Number(it.unitPrice ?? it.harga) || 0,
+        notes: it.notes || '',
+      })),
+    };
+  };
+
+  if (admin) {
+    if (params.sourceDocNumber) {
+      const { data: txByNo } = await admin
+        .from('transaction_documents')
+        .select('*')
+        .ilike('doc_number', params.sourceDocNumber.trim())
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (txByNo) return mapTxRow(txByNo);
+
+      const { data: webByNo } = await admin
+        .from('documents')
+        .select('*, clients(*)')
+        .ilike('nomor_internal', params.sourceDocNumber.trim())
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (webByNo) {
+        const { data: webItems } = await admin
+          .from('document_items')
+          .select('*')
+          .eq('document_id', webByNo.id)
+          .order('id', { ascending: true });
+        const cl = Array.isArray(webByNo.clients) ? webByNo.clients[0] : webByNo.clients;
+        return {
+          docNumber: String(webByNo.nomor_internal || ''),
+          clientName: toSmartTitleCase(cl?.nama_perusahaan || 'Klien'),
+          clientAddress: cl?.alamat_lengkap || undefined,
+          poNumber: webByNo.po_number || undefined,
+          poDate: webByNo.po_date || undefined,
+          items: (webItems || []).map((it: any) => ({
+            description: formatItemDescription(it.nama_barang_jasa || ''),
+            qty: Number(it.qty) || 1,
+            unit: String(it.satuan || 'PCS').trim().toUpperCase() || 'PCS',
+            unitPrice: Number(it.harga_satuan) || 0,
+            notes: it.keterangan || '',
+          })),
+        };
+      }
+    }
+
+    if (params.lastApprovedDocId && !params.clientName) {
+      const { data: txById } = await admin
+        .from('transaction_documents')
+        .select('*')
+        .eq('id', params.lastApprovedDocId)
+        .maybeSingle();
+      if (txById) return mapTxRow(txById);
+    }
+
+    if (params.clientName) {
+      const { data: txByClient } = await admin
+        .from('transaction_documents')
+        .select('*')
+        .ilike('client_name', `%${params.clientName.trim()}%`)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (txByClient) return mapTxRow(txByClient);
+    }
+  }
+
+  if (params.lastApprovedDocId) {
+    const cached = await db.getDraftRenderPayload(params.lastApprovedDocId);
+    if (cached) {
+      return {
+        docNumber: cached.docNumber,
+        clientName: cached.clientName,
+        clientAddress: cached.clientAddress,
+        poNumber: cached.poNumber,
+        poDate: cached.poDate,
+        items: cached.items.map((it) => ({
+          description: formatItemDescription(it.description),
+          qty: it.qty,
+          unit: String(it.unit || 'PCS').trim().toUpperCase() || 'PCS',
+          unitPrice: it.unitPrice,
+          notes: it.notes,
+        })),
+      };
+    }
+  }
+  return null;
+}
+
 async function handleAiMessage(
   db: BotDbAdapter,
   chatId: number,
@@ -1050,14 +1171,47 @@ async function handleAiMessage(
     case 'create_surat_jalan': {
       const docType: DocType =
         intent === 'create_invoice' ? 'invoice' : intent === 'create_penawaran' ? 'penawaran' : 'surat_jalan';
+
+      let resolvedClientName = data.clientName || '';
+      let resolvedClientAddress: string | undefined;
+      let resolvedPoNumber = data.poNumber;
+      let resolvedPoDate = data.poDate;
+      let resolvedItems: any[] = Array.isArray(data.items) ? data.items : [];
+      const extraLines: string[] = [];
+
+      if (data.sourceDocNumber || data.useLastApprovedDoc || resolvedItems.length === 0 || !resolvedClientName) {
+        const src = await loadSourceDocForCopy(db, {
+          sourceDocNumber: data.sourceDocNumber,
+          lastApprovedDocId: session?.draft_payload?.lastApprovedDocId,
+          clientName: data.clientName,
+        });
+        if (src) {
+          resolvedClientName = resolvedClientName || src.clientName;
+          resolvedClientAddress = src.clientAddress;
+          resolvedPoNumber = resolvedPoNumber || src.poNumber;
+          resolvedPoDate = resolvedPoDate || src.poDate;
+          if (resolvedItems.length === 0) {
+            resolvedItems = src.items;
+          }
+          extraLines.push(`📋 Disalin otomatis dari dokumen ${src.docNumber}`);
+        }
+      }
+
+      if (!resolvedClientName || resolvedItems.length === 0) {
+        await sendMessage(
+          chatId,
+          '⚠️ Dokumen sumber tidak ditemukan atau belum ada item. Sebutkan nama klien dan daftar barang (atau nomor dokumen sumber, contoh: <code>INV/0001/LPJ-GDH/XI/2026</code>).'
+        );
+        return;
+      }
+
       const company = await db.getCompanySettings();
       const calc = calculateInvoice({
-        items: data.items,
+        items: resolvedItems,
         isPkp: company.isPkp,
         ppnMode: data.includePpn === false ? 0 : data.includePpn === true ? 11 : undefined,
         salesDiscount: data.salesDiscount,
       });
-      const extraLines: string[] = [];
       if (data.validDays) extraLines.push(`Masa berlaku penawaran: ${data.validDays} hari`);
       if (data.deliveryAddress) extraLines.push(`Alamat kirim: ${data.deliveryAddress}`);
       if (data.deliveryDate) extraLines.push(`Tanggal kirim: ${data.deliveryDate}`);
@@ -1065,15 +1219,16 @@ async function handleAiMessage(
       for (const w of calc.warnings) extraLines.push(w);
       await sendDraftPreview(db, chatId, user, {
         docType,
-        clientName: data.clientName,
-        poNumber: data.poNumber,
-        poDate: data.poDate,
-        items: data.items.map((i: any) => ({
-          description: i.description,
-          qty: i.qty,
+        clientName: resolvedClientName,
+        clientAddress: resolvedClientAddress,
+        poNumber: resolvedPoNumber,
+        poDate: resolvedPoDate,
+        items: resolvedItems.map((i: any) => ({
+          description: formatItemDescription(i.description || ''),
+          qty: Number(i.qty) || 1,
           unit: String(i.unit || 'PCS').trim().toUpperCase() || 'PCS',
-          unitPrice: i.unitPrice,
-          notes: data.notes || '',
+          unitPrice: docType === 'surat_jalan' ? 0 : Number(i.unitPrice) || 0,
+          notes: data.notes || i.notes || '',
         })),
         calc,
         extraLines,

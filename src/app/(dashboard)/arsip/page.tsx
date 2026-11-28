@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useStore } from '@/store/useStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -40,6 +41,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/providers/AuthProvider';
 
 export default function ArsipPage() {
+  const router = useRouter();
   const documents = useStore((state) => state.documents);
   const documentsLoading = useStore((state) => state.documentsLoading);
   const documentsError = useStore((state) => state.documentsError);
@@ -601,6 +603,26 @@ export default function ArsipPage() {
                           >
                             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" /> Cetak
                           </Button>
+                          {doc.tipe_dokumen !== 'Surat Jalan' && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => router.push(`/surat-jalan?copyFrom=${doc.id}`)}
+                            >
+                              <Truck className="w-3.5 h-3.5" aria-hidden="true" /> Buat SJ
+                            </Button>
+                          )}
+                          {doc.tipe_dokumen !== 'Invoice' && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => router.push(`/invoice?copyFrom=${doc.id}`)}
+                            >
+                              <FileText className="w-3.5 h-3.5" aria-hidden="true" /> Buat INV
+                            </Button>
+                          )}
                           {doc.faktur_pajak_url && (
                             <Button
                               type="button"

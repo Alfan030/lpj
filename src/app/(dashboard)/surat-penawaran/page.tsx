@@ -25,11 +25,14 @@ import {
   Edit3,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { supabase } from '@/lib/supabase';
 
 export default function SuratPenawaranPage() {
   const kopUrl = useStore((state) => state.kopUrl);
   const ttdUrl = useStore((state) => state.ttdUrl);
+  const documents = useStore((state) => state.documents);
   const fetchClients = useStore((state) => state.fetchClients);
+  const fetchDocuments = useStore((state) => state.fetchDocuments);
   const fetchCompanySettings = useStore((state) => state.fetchCompanySettings);
   const saveDocument = useStore((state) => state.saveDocument);
   const getNextDocumentNumber = useStore((state) => state.getNextDocumentNumber);
@@ -50,6 +53,8 @@ export default function SuratPenawaranPage() {
 
   const [pengirim] = useState('M. Soleh');
   const [saving, setSaving] = useState(false);
+  const [copyQuery, setCopyQuery] = useState('');
+  const [copyingDoc, setCopyingDoc] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   const [items, setItems] = useState<InvoiceItem[]>([
@@ -58,12 +63,96 @@ export default function SuratPenawaranPage() {
   const [showPreview, setShowPreview] = useState(true);
   const [activeViewTab, setActiveViewTab] = useState<'editor' | 'preview'>('editor');
 
+  const handleCopyFromDocument = async (queryOrId: string) => {
+    const q = queryOrId.trim();
+    if (!q) return;
+    setCopyingDoc(true);
+    try {
+      const isNum = /^\d+$/.test(q);
+      let docRow: any = null;
+      if (isNum) {
+        const { data } = await supabase
+          .from('documents')
+          .select('*, items:document_items(*), client:clients(*)')
+          .eq('id', Number(q))
+          .maybeSingle();
+        docRow = data;
+      } else {
+        const { data } = await supabase
+          .from('documents')
+          .select('*, items:document_items(*), client:clients(*)')
+          .ilike('nomor_internal', `%${q}%`)
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        docRow = data;
+      }
+      if (!docRow) {
+        const localMatch = documents.find((d: any) =>
+          String(d.clients?.nama_perusahaan || '').toLowerCase().includes(q.toLowerCase())
+        );
+        if (localMatch) {
+          const { data } = await supabase
+            .from('documents')
+            .select('*, items:document_items(*), client:clients(*)')
+            .eq('id', localMatch.id)
+            .maybeSingle();
+          docRow = data;
+        }
+      }
+      if (!docRow) {
+        toast.error(`Dokumen "${q}" tidak ditemukan.`);
+        return;
+      }
+      if (docRow.client) {
+        const mappedClient: Client = {
+          id: docRow.client.id,
+          nama: docRow.client.nama_perusahaan || '',
+          npwp: docRow.client.npwp || '',
+          alamat: docRow.client.alamat_lengkap || '',
+          email: docRow.client.email || '',
+          phone_wa: docRow.client.phone_wa || '',
+          pic_name: docRow.client.pic_name || '',
+        };
+        setSelectedClient(mappedClient);
+        setClientAddress(mappedClient.alamat || '');
+        setClientNpwp(mappedClient.npwp || '');
+      }
+      if (Array.isArray(docRow.items) && docRow.items.length > 0) {
+        setItems(
+          docRow.items.map((it: any, idx: number) => ({
+            id: String(Date.now() + idx),
+            nama: it.nama_barang_jasa || '',
+            qty: Number(it.qty) || 1,
+            satuan: String(it.satuan || 'PCS').trim().toUpperCase(),
+            harga: Number(it.harga_satuan) || 0,
+            diskon: Number(it.diskon_item) || 0,
+          }))
+        );
+      }
+      toast.success(`Data berhasil disalin dari ${docRow.nomor_internal}.`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal menyalin data dokumen.');
+    } finally {
+      setCopyingDoc(false);
+    }
+  };
+
   useEffect(() => {
     setMounted(true);
     fetchClients();
+    fetchDocuments();
     fetchCompanySettings();
     getNextDocumentNumber('Surat Penawaran').then(setSuratNo);
-  }, [fetchClients, fetchCompanySettings, getNextDocumentNumber]);
+    if (typeof window !== 'undefined') {
+      const copyFrom = new URLSearchParams(window.location.search).get('copyFrom');
+      if (copyFrom) {
+        handleCopyFromDocument(copyFrom);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchClients, fetchDocuments, fetchCompanySettings, getNextDocumentNumber]);
 
   useEffect(() => {
     if (selectedClient) {
@@ -342,6 +431,32 @@ export default function SuratPenawaranPage() {
           <div className="flex items-center gap-2.5 border-b border-border pb-3">
             <FileCheck2 className="w-5 h-5 text-primary" aria-hidden="true" />
             <h2 className="font-bold text-lg text-foreground">Informasi Surat Penawaran</h2>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2 p-3 rounded-lg border border-border bg-muted/40">
+            <Input
+              aria-label="Salin dari nomor dokumen atau nama klien"
+              list="sph-copy-docs"
+              placeholder="Salin dari No. Dokumen / Klien (cth: INV/0001/LPJ-...)"
+              value={copyQuery}
+              onChange={(e) => setCopyQuery(e.target.value)}
+            />
+            <datalist id="sph-copy-docs">
+              {documents.slice(0, 40).map((d: any) => (
+                <option key={d.id} value={d.nomor_internal}>
+                  {d.clients?.nama_perusahaan || ''} ({d.tipe_dokumen})
+                </option>
+              ))}
+            </datalist>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={copyingDoc || !copyQuery.trim()}
+              onClick={() => handleCopyFromDocument(copyQuery)}
+            >
+              {copyingDoc ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : null}
+              Salin
+            </Button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import ExcelJS from 'exceljs';
-import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription, splitAddressForUnderline } from '@/lib/docNumbering';
 import {
   toOfficialDocPayload,
   type OfficialDocPayload,
@@ -195,12 +195,28 @@ async function buildSuratJalanSheet(
   ws.getCell('E6').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
 
   const sjClientAddr = d.clientAddress || '-';
+  const sjAddrParts = splitAddressForUnderline(sjClientAddr);
   ws.mergeCells('A7:C7');
-  ws.getCell('A7').value = sjClientAddr;
-  ws.getCell('A7').font = { name: FONT_NAME, size: 9.5, underline: true, color: { argb: INK_ARGB } };
+  ws.getCell('A7').value = sjAddrParts.streetLine
+    ? {
+        richText: [
+          {
+            text: `${sjAddrParts.streetLine}\n`,
+            font: { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } },
+          },
+          {
+            text: sjAddrParts.cityAndAboveLine,
+            font: { name: FONT_NAME, size: 9.5, underline: true, color: { argb: INK_ARGB } },
+          },
+        ],
+      }
+    : sjAddrParts.cityAndAboveLine;
+  if (!sjAddrParts.streetLine) {
+    ws.getCell('A7').font = { name: FONT_NAME, size: 9.5, underline: true, color: { argb: INK_ARGB } };
+  }
   ws.getCell('A7').alignment = { wrapText: true, vertical: 'top' };
-  if (sjClientAddr.length > 40) {
-    ws.getRow(7).height = Math.max(28, Math.ceil(sjClientAddr.length / 40) * 14);
+  if (sjClientAddr.length > 36 || sjAddrParts.streetLine) {
+    ws.getRow(7).height = Math.max(28, Math.ceil(sjClientAddr.length / 38) * 14);
   }
   ws.getCell('D7').value = 'Tanggal';
   ws.getCell('D7').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
@@ -397,12 +413,28 @@ async function buildInvoiceOrPenawaranSheet(
   ws.getCell('A9').font = { name: FONT_NAME, size: 10, bold: true, color: { argb: INK_ARGB } };
 
   const invClientAddr = d.clientAddress || '-';
+  const invAddrParts = splitAddressForUnderline(invClientAddr);
   ws.mergeCells('A10:D10');
-  ws.getCell('A10').value = invClientAddr;
-  ws.getCell('A10').font = { name: FONT_NAME, size: 9.5, underline: true, color: { argb: INK_ARGB } };
+  ws.getCell('A10').value = invAddrParts.streetLine
+    ? {
+        richText: [
+          {
+            text: `${invAddrParts.streetLine}\n`,
+            font: { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } },
+          },
+          {
+            text: invAddrParts.cityAndAboveLine,
+            font: { name: FONT_NAME, size: 9.5, underline: true, color: { argb: INK_ARGB } },
+          },
+        ],
+      }
+    : invAddrParts.cityAndAboveLine;
+  if (!invAddrParts.streetLine) {
+    ws.getCell('A10').font = { name: FONT_NAME, size: 9.5, underline: true, color: { argb: INK_ARGB } };
+  }
   ws.getCell('A10').alignment = { wrapText: true, vertical: 'top' };
-  if (invClientAddr.length > 40) {
-    ws.getRow(10).height = Math.max(28, Math.ceil(invClientAddr.length / 46) * 14);
+  if (invClientAddr.length > 36 || invAddrParts.streetLine) {
+    ws.getRow(10).height = Math.max(28, Math.ceil(invClientAddr.length / 44) * 14);
   }
 
   if (!isSp) {

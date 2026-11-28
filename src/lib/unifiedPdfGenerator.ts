@@ -16,7 +16,7 @@ import { getAdminClient } from '@/lib/supabase-admin';
 import { DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { terbilangRupiah } from '@/lib/terbilang';
-import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription, splitAddressForUnderline } from '@/lib/docNumbering';
 
 export interface OfficialCompanyInfo {
   companyName?: string;
@@ -167,11 +167,20 @@ function drawUnderlinedAddress(
   size: number,
   maxWidth: number
 ) {
-  const lines = wrapTextLines(text || '-', font, size, maxWidth, 2);
-  let lastY = topY;
+  const { streetLine, cityAndAboveLine } = splitAddressForUnderline(text || '-');
+  let cursorY = topY;
+  if (streetLine) {
+    const streetLines = wrapTextLines(streetLine, font, size, maxWidth, 2);
+    streetLines.forEach((ln) => {
+      page.drawText(ln, { x, y: cursorY, size, font, color: INK });
+      cursorY -= lineStep;
+    });
+  }
+  const cityLines = wrapTextLines(cityAndAboveLine || '-', font, size, maxWidth, 2);
+  let lastY = cursorY;
   let lastLine = '-';
-  lines.forEach((ln, idx) => {
-    const y = topY - idx * lineStep;
+  cityLines.forEach((ln, idx) => {
+    const y = cursorY - idx * lineStep;
     page.drawText(ln, { x, y, size, font, color: INK });
     lastY = y;
     lastLine = ln;

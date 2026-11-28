@@ -2,7 +2,7 @@
 
 import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { SuratJalanItem } from '@/components/forms/SuratJalanTable';
-import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription, splitAddressForUnderline } from '@/lib/docNumbering';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import '@/styles/a4-official-print.css';
@@ -85,8 +85,16 @@ export function SuratJalanA4Template({
             <p className="font-bold max-w-[350px] truncate">
               {clientDisplay}
             </p>
-            <p className="text-[10.5px] max-w-[350px]">
-              <span className="underline underline-offset-2">{clientAddr}</span>
+            <p className="text-[10.5px] max-w-[350px] leading-snug">
+              {(() => {
+                const addr = splitAddressForUnderline(clientAddr);
+                return (
+                  <>
+                    {addr.streetLine ? <span className="block">{addr.streetLine}</span> : null}
+                    <span className="underline underline-offset-2">{addr.cityAndAboveLine}</span>
+                  </>
+                );
+              })()}
             </p>
           </div>
         </div>

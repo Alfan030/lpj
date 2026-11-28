@@ -1,6 +1,6 @@
 import React from 'react';
 import { ImageResponse } from '@vercel/og';
-import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription, splitAddressForUnderline } from '@/lib/docNumbering';
 import {
   formatDateIndo,
   generateOfficialA4Pdf,
@@ -107,6 +107,7 @@ export function createDocumentImageResponse(
   const sigSrc = branding?.signatureDataUri || null;
   const clientUpper = toSmartTitleCase(doc.clientName || 'NAMA KLIEN').toUpperCase();
   const clientAddr = doc.clientAddress ? toSmartTitleCase(doc.clientAddress) : '-';
+  const addrParts = splitAddressForUnderline(clientAddr);
 
   const kopHeader = React.createElement(
     'div',
@@ -202,8 +203,9 @@ export function createDocumentImageResponse(
             ),
             React.createElement(
               'div',
-              { style: { fontSize: 10.5, marginTop: 2, maxWidth: 340, textDecoration: 'underline', display: 'flex' } },
-              clientAddr
+              { style: { fontSize: 10.5, marginTop: 2, maxWidth: 340, display: 'flex', flexDirection: 'column' } },
+              addrParts.streetLine ? React.createElement('span', null, addrParts.streetLine) : null,
+              React.createElement('span', { style: { textDecoration: 'underline' } }, addrParts.cityAndAboveLine)
             )
           ),
           React.createElement(
@@ -380,8 +382,9 @@ export function createDocumentImageResponse(
           React.createElement('div', { style: { fontWeight: 700, marginTop: 2, display: 'flex' } }, clientUpper),
           React.createElement(
             'div',
-            { style: { textDecoration: 'underline', marginTop: 2, maxWidth: 290, display: 'flex' } },
-            clientAddr
+            { style: { marginTop: 2, maxWidth: 290, display: 'flex', flexDirection: 'column' } },
+            addrParts.streetLine ? React.createElement('span', null, addrParts.streetLine) : null,
+            React.createElement('span', { style: { textDecoration: 'underline' } }, addrParts.cityAndAboveLine)
           )
         ),
         !isSp

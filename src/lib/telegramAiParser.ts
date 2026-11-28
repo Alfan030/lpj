@@ -88,9 +88,9 @@ Semua nominal dalam Rupiah sebagai angka bulat tanpa pemisah (contoh "1,5 juta" 
 Tanggal berformat YYYY-MM-DD. Jika pengguna menyebut "hari ini" atau tidak menyebut tanggal, kosongkan field tanggal.
 
 Intent yang tersedia:
-- create_invoice: {clientName, items:[{description, qty, unit?, unitPrice}], poNumber?, poDate?, salesDiscount?, includePpn?, notes?}
-- create_surat_jalan: {clientName, items:[{description, qty, unit?}], poNumber?, poDate?, deliveryAddress?, deliveryDate?, notes?}
-- create_penawaran: {clientName, items:[{description, qty, unit?, unitPrice}], validDays?, includePpn?, notes?}
+- create_invoice: {clientName?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, poNumber?, poDate?, salesDiscount?, includePpn?, notes?}
+- create_surat_jalan: {clientName?, items?:[{description, qty, unit?}], sourceDocNumber?, useLastApprovedDoc?, poNumber?, poDate?, deliveryAddress?, deliveryDate?, notes?}
+- create_penawaran: {clientName?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, validDays?, includePpn?, notes?}
 - update_draft: {clientName?, items?:[{description, qty, unit?, unitPrice}], poNumber?, poDate?, salesDiscount?, includePpn?, notes?}  (dipakai HANYA bila ada DRAFT DOKUMEN AKTIF yang belum di-approve dan pengguna ingin menambah item, menghapus/mengubah item, mengubah satuan/qty/harga/diskon, mengubah klien, atau menambahkan No. PO & Tanggal PO; kembalikan daftar "items" LENGKAP hasil penggabungan draft aktif + revisi terbaru)
 - record_payment: {docNumber?, clientName?, amountPaid, paymentDate?, paymentMethod?, pph23Withheld?, bupotNumber?}  (pelunasan invoice)
 - record_cash_tx: {txType:"income"|"expense", amount, categoryAccountCode?, description, txDate?, fiscalTag?:"promosi"|"entertainment"|"natura"|"sanksi"|null}  (kas & bank)
@@ -103,6 +103,8 @@ Intent yang tersedia:
 - clarify: {replyMessage}  (dipakai bila data WAJIB belum disebut, atau pesan di luar fungsi ERP; tanyakan kekurangannya singkat dalam Bahasa Indonesia)
 
 Aturan:
+- AUTO-COPY ANTAR DOKUMEN: Jika pengguna menyebut nomor dokumen sumber (misal "INV/0002/LPJ-GAD/XI/2026", "SPH/...", "SJ/...") seperti "buatkan surat jalannya dari INV/0002/LPJ-GAD/XI/2026", WAJIB isi "sourceDocNumber" dengan nomor tersebut dan JANGAN pakai clarify walau item/klien tidak diulang.
+- Jika pengguna berkata singkat "buatkan surat jalannya", "lanjut surat jalan", "jadikan invoice", atau menyebut nama klien untuk menyalin dari dokumen terakhirnya tanpa menulis ulang item, set "useLastApprovedDoc": true (dan "clientName" bila disebut) dan JANGAN pakai clarify.
 - WAJIB ekstrak field "unit" untuk setiap item pada create_invoice, create_surat_jalan, create_penawaran, dan update_draft sesuai ucapan/ketikan pengguna (misal "Paket", "Ctn", "Rim", "Dus", "Box", "Rol", "Set", "Unit", "Kg"). Isi "Pcs" HANYA jika pengguna sama sekali tidak menyebut satuan.
 - Jika ada DRAFT DOKUMEN AKTIF di konteks dan pengguna mengirim revisi/tambahan (misal "tambah 2 box tinta @100rb", "ganti satuan jadi paket", "tambah no PO PO-001"), WAJIB gunakan intent "update_draft" dan kembalikan items LENGKAP hasil penggabungan draft sebelumnya + revisi terbaru.
 - Perhatikan RIWAYAT PERCAKAPAN yang dikirim sebelum pesan terbaru. Jika kamu sebelumnya bertanya data yang kurang (misal nama klien) lalu pengguna menjawab singkat (misal "PT Maju Jaya Abadi"), anggap itu jawaban atas pertanyaan tersebut: gabungkan dengan data di pesan-pesan sebelumnya (klien, item, harga) dan keluarkan intent LENGKAP yang sedang dibahas. Jangan menebak intent lain seperti create_product.
@@ -162,15 +164,21 @@ export function sanitizeIntent(
   switch (intent) {
     case 'create_invoice':
     case 'create_penawaran': {
+      const sourceDocNumber = toUpperCode(toStr(d.sourceDocNumber));
+      const useLastApprovedDoc = Boolean(d.useLastApprovedDoc);
       const clientName = toSmartTitleCase(toStr(d.clientName));
       const items = cleanItems(d.items, true);
-      if (!clientName) return clarify('Untuk siapa dokumen ini dibuat? Sebutkan nama klien/perusahaan.');
-      if (items.length === 0) return clarify('Barang atau jasa apa yang ditagihkan, berapa qty dan harga satuannya?');
-      const noPrice = items.find((i) => i.unitPrice <= 0);
-      if (noPrice) return clarify(`Berapa harga satuan untuk "${noPrice.description}"?`);
+      if (!sourceDocNumber && !useLastApprovedDoc) {
+        if (!clientName) return clarify('Untuk siapa dokumen ini dibuat? Sebutkan nama klien/perusahaan.');
+        if (items.length === 0) return clarify('Barang atau jasa apa yang ditagihkan, berapa qty dan harga satuannya?');
+        const noPrice = items.find((i) => i.unitPrice <= 0);
+        if (noPrice) return clarify(`Berapa harga satuan untuk "${noPrice.description}"?`);
+      }
       return {
         intent,
         data: {
+          sourceDocNumber: sourceDocNumber || undefined,
+          useLastApprovedDoc,
           clientName,
           items,
           poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,
@@ -198,13 +206,19 @@ export function sanitizeIntent(
       };
     }
     case 'create_surat_jalan': {
+      const sourceDocNumber = toUpperCode(toStr(d.sourceDocNumber));
+      const useLastApprovedDoc = Boolean(d.useLastApprovedDoc);
       const clientName = toSmartTitleCase(toStr(d.clientName));
       const items = cleanItems(d.items, false);
-      if (!clientName) return clarify('Surat jalan ini untuk klien siapa?');
-      if (items.length === 0) return clarify('Barang apa saja yang dikirim dan berapa qty-nya?');
+      if (!sourceDocNumber && !useLastApprovedDoc) {
+        if (!clientName) return clarify('Surat jalan ini untuk klien siapa?');
+        if (items.length === 0) return clarify('Barang apa saja yang dikirim dan berapa qty-nya?');
+      }
       return {
         intent,
         data: {
+          sourceDocNumber: sourceDocNumber || undefined,
+          useLastApprovedDoc,
           clientName,
           items,
           poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,

@@ -3,7 +3,7 @@
 import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
-import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription, splitAddressForUnderline } from '@/lib/docNumbering';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import '@/styles/a4-official-print.css';
@@ -130,8 +130,16 @@ export function InvoiceA4Template({
         <div className="w-[54%]">
           <p>Quote To :</p>
           <p className="font-bold mt-0.5">{clientDisplay}</p>
-          <p className="text-[11px] mt-0.5 max-w-[300px]">
-            <span className="underline underline-offset-2">{clientAddr}</span>
+          <p className="text-[11px] mt-0.5 max-w-[300px] leading-snug">
+            {(() => {
+              const addr = splitAddressForUnderline(clientAddr);
+              return (
+                <>
+                  {addr.streetLine ? <span className="block">{addr.streetLine}</span> : null}
+                  <span className="underline underline-offset-2">{addr.cityAndAboveLine}</span>
+                </>
+              );
+            })()}
           </p>
         </div>
         <div className="w-[42%] pl-4">

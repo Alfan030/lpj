@@ -3,7 +3,7 @@ import { getAdminClient } from '@/lib/supabase-admin';
 import { DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { terbilangRupiah } from '@/lib/terbilang';
 import type { RenderDocPayload } from '@/lib/documentRenderer';
-import { formatOfficialDocNumber } from '@/lib/docNumbering';
+import { formatOfficialDocNumber, extractSequenceFromDocNumber } from '@/lib/docNumbering';
 import { newActivationToken, normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
 import { lookupClientByName } from '@/lib/clientLookup';
@@ -143,33 +143,46 @@ async function buildNextDocNumber(
       ? 'Surat Penawaran'
       : 'Surat Jalan';
 
+  const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
+  const nextMonthDate = new Date(year, month, 1);
+  const nextMonthStart = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}-01`;
+
   let nextNum = 1;
   try {
-    const { data } = await sb
-      .from('documents')
-      .select('nomor_internal, created_at')
-      .eq('tipe_dokumen', webType)
-      .gte('tanggal_dokumen', `${year}-${String(month).padStart(2, '0')}-01`)
-      .order('created_at', { ascending: false })
-      .limit(1);
+    const [txRes, docRes] = await Promise.all([
+      sb
+        .from('transaction_documents')
+        .select('doc_number')
+        .eq('doc_type', docType)
+        .gte('doc_date', monthStart)
+        .lt('doc_date', nextMonthStart)
+        .is('deleted_at', null),
+      sb
+        .from('documents')
+        .select('nomor_internal')
+        .eq('tipe_dokumen', webType)
+        .gte('tanggal_dokumen', monthStart)
+        .lt('tanggal_dokumen', nextMonthStart)
+        .is('deleted_at', null),
+    ]);
 
-    if (data && data.length > 0) {
-      const lastNo = String(data[0].nomor_internal || '');
-      const headSegment = lastNo.split('/')[0] || '';
-      const seqCandidate = headSegment.length >= 6 ? headSegment.slice(4) : lastNo.split('/').pop();
-      const parsed = parseInt(seqCandidate || '0', 10);
-      if (Number.isFinite(parsed) && parsed > 0) {
-        nextNum = parsed + 1;
-      }
+    let maxSeq = 0;
+    for (const row of txRes.data || []) {
+      maxSeq = Math.max(maxSeq, extractSequenceFromDocNumber(String(row.doc_number || '')));
     }
+    for (const row of docRes.data || []) {
+      maxSeq = Math.max(maxSeq, extractSequenceFromDocNumber(String(row.nomor_internal || '')));
+    }
+    nextNum = maxSeq + 1;
   } catch {
-    nextNum = (Math.floor(Date.now() / 1000) % 90) + 1;
+    nextNum = 1;
   }
 
   return formatOfficialDocNumber({
     date: today,
     sequence: nextNum,
     clientName: clientName || 'UMUM',
+    docType,
   });
 }
 
