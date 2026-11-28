@@ -2,7 +2,7 @@
 
 import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { SuratJalanItem } from '@/components/forms/SuratJalanTable';
-import { toSmartTitleCase } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import '@/styles/a4-official-print.css';
@@ -50,22 +50,22 @@ export function SuratJalanA4Template({
     <div
       id="surat-jalan-a4-template"
       className="lpj-sj-page bg-white text-[#0f172a]"
-      style={{ margin: '0 auto', fontFamily: 'Arial, Helvetica, sans-serif' }}
+      style={{ margin: '0 auto', fontFamily: '"Times New Roman", Times, serif' }}
     >
-      {/* Bagian Atas: Kop + Kepada Yth. (kiri) & SURAT JALAN + Order Purchase (kanan) */}
-      <div className="flex justify-between items-start mb-1.5">
-        <div className="w-[58%]">
-          <div className="flex items-start gap-2.5 mb-2">
+      {/* Bagian Atas: Kop + Kepada Yth. (kiri) & SURAT JALAN (+3pt) + Order Purchase (kanan) */}
+      <div className="w-full flex justify-between items-start mb-1.5">
+        <div className="w-[60%] pr-3">
+          <div className="w-full flex items-start gap-2.5 mb-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo-lontar.png"
               alt={`Logo ${companySettings.company_name}`}
-              width={46}
-              height={46}
-              className="w-[46px] h-[46px] object-contain shrink-0"
+              width={48}
+              height={48}
+              className="w-12 h-12 object-contain shrink-0"
             />
-            <div className="flex flex-col leading-tight" style={{ color: '#1c3b73' }}>
-              <h2 className="text-[15px] font-extrabold uppercase leading-tight">
+            <div className="flex-1 flex flex-col leading-tight" style={{ color: '#1c3b73' }}>
+              <h2 className="text-[16px] font-extrabold uppercase leading-tight">
                 {(companySettings.company_name || 'PT. LONTAR PRATAMA JAYA').toUpperCase()}
               </h2>
               <p className="text-[10px]">
@@ -82,42 +82,46 @@ export function SuratJalanA4Template({
 
           <div className="text-[11px] leading-snug">
             <p className="font-bold">Kepada Yth.</p>
-            <p className="font-bold border-b border-[#64748b] max-w-[330px] truncate">
+            <p className="font-bold max-w-[350px] truncate">
               {clientDisplay}
             </p>
-            <p className="text-[10.5px] border-b border-[#64748b] max-w-[330px] truncate">
-              {clientAddr}
+            <p className="text-[10.5px] max-w-[350px]">
+              <span className="underline underline-offset-2">{clientAddr}</span>
             </p>
           </div>
         </div>
 
-        <div className="w-[40%] pl-3 text-[11px] leading-snug">
-          <h3 className="text-[16px] font-bold uppercase underline tracking-wide ml-5 mb-1">
+        <div className="w-[38%] pl-3 text-[11px] leading-snug">
+          <h3 className="text-[20px] font-bold uppercase underline tracking-wide ml-4 mb-1">
             SURAT JALAN
           </h3>
-          <table className="text-[11px] mb-1.5">
+          <table className="text-[11px] mb-1.5 border-collapse">
             <tbody>
               <tr>
-                <td className="w-14">No</td>
-                <td>: {suratNo || '-'}</td>
+                <td className="w-14 pr-1">No</td>
+                <td className="pr-1.5">:</td>
+                <td>{suratNo || '-'}</td>
               </tr>
               <tr>
-                <td>Tanggal</td>
-                <td>: {formattedDate}</td>
+                <td className="pr-1">Tanggal</td>
+                <td className="pr-1.5">:</td>
+                <td>{formattedDate}</td>
               </tr>
             </tbody>
           </table>
 
           <p className="font-bold text-[11.5px]">Order Purchase</p>
-          <table className="text-[11px]">
+          <table className="text-[11px] border-collapse">
             <tbody>
               <tr>
-                <td className="w-14">No</td>
-                <td>: {poNumber || '-'}</td>
+                <td className="w-14 pr-1">No</td>
+                <td className="pr-1.5">:</td>
+                <td>{poNumber || '-'}</td>
               </tr>
               <tr>
-                <td>Tanggal</td>
-                <td>: {formattedPoDate}</td>
+                <td className="pr-1">Tanggal</td>
+                <td className="pr-1.5">:</td>
+                <td>{formattedPoDate}</td>
               </tr>
             </tbody>
           </table>
@@ -157,10 +161,10 @@ export function SuratJalanA4Template({
                     {hasItem ? r + 1 : '\u00A0'}
                   </td>
                   <td className="border-r border-[#262e38] px-2">
-                    {hasItem ? `${it.qty} ${toSmartTitleCase(it.satuan || 'Pcs')}` : '\u00A0'}
+                    {hasItem ? `${it.qty} ${(it.satuan || 'PCS').trim().toUpperCase()}` : '\u00A0'}
                   </td>
                   <td className="px-2.5 truncate">
-                    {hasItem ? toSmartTitleCase(it.nama) : '\u00A0'}
+                    {hasItem ? formatItemDescription(it.nama) : '\u00A0'}
                   </td>
                 </tr>
               );

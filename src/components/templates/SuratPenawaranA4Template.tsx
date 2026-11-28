@@ -3,7 +3,7 @@
 import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
-import { toSmartTitleCase } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import '@/styles/a4-official-print.css';
@@ -25,11 +25,20 @@ interface SuratPenawaranA4TemplateProps {
   ttdUrl?: string | null;
 }
 
-const fmtRp2 = (n: number) =>
-  `Rp ${Math.round(n || 0).toLocaleString('en-US', {
+const fmtNum2 = (n: number) =>
+  Math.round(n || 0).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+
+function RpCell({ amount }: { amount: number }) {
+  return (
+    <div className="flex justify-between items-center w-full whitespace-nowrap">
+      <span>Rp.</span>
+      <span>{fmtNum2(amount)}</span>
+    </div>
+  );
+}
 
 export function SuratPenawaranA4Template({
   client,
@@ -78,10 +87,10 @@ export function SuratPenawaranA4Template({
     <div
       id="surat-penawaran-a4-template"
       className="lpj-a4-page bg-white text-[#0f172a]"
-      style={{ margin: '0 auto', fontFamily: 'Arial, Helvetica, sans-serif' }}
+      style={{ margin: '0 auto', fontFamily: '"Times New Roman", Times, serif' }}
     >
-      {/* Kop Surat Resmi */}
-      <div className="flex items-start gap-3 border-b-[2px] border-[#0f172a] pb-2.5 mb-3">
+      {/* Kop Surat Resmi (lebar penuh 100%) */}
+      <div className="w-full flex items-start gap-3 border-b-[2px] border-[#0f172a] pb-2.5 mb-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/logo-lontar.png"
@@ -90,7 +99,7 @@ export function SuratPenawaranA4Template({
           height={64}
           className="w-16 h-16 object-contain shrink-0"
         />
-        <div className="flex flex-col leading-snug" style={{ color: '#1c3b73' }}>
+        <div className="flex-1 flex flex-col leading-snug" style={{ color: '#1c3b73' }}>
           <h2 className="text-[21px] font-extrabold uppercase tracking-wide leading-tight">
             {(companySettings.company_name || 'PT. LONTAR PRATAMA JAYA').toUpperCase()}
           </h2>
@@ -123,8 +132,8 @@ export function SuratPenawaranA4Template({
       <div className="text-[12px] mb-3">
         <p>Quote To :</p>
         <p className="font-bold mt-0.5">{clientDisplay}</p>
-        <p className="text-[11px] mt-0.5 pb-1 border-b border-[#262e38] max-w-[260px]">
-          {clientAddr}
+        <p className="text-[11px] mt-0.5 max-w-[300px]">
+          <span className="underline underline-offset-2">{clientAddr}</span>
         </p>
       </div>
 
@@ -162,15 +171,17 @@ export function SuratPenawaranA4Template({
                   <td className="border-r border-[#262e38] px-1 py-1 text-center">{idx + 1}</td>
                   <td className="border-r border-[#262e38] px-1.5 py-1 text-center">{item.qty}</td>
                   <td className="border-r border-[#262e38] px-1.5 py-1 text-center">
-                    {toSmartTitleCase(item.satuan || 'Pcs')}
+                    {(item.satuan || 'PCS').trim().toUpperCase()}
                   </td>
                   <td className="border-r border-[#262e38] px-2 py-1">
-                    {item.nama ? toSmartTitleCase(item.nama) : ''}
+                    {item.nama ? formatItemDescription(item.nama) : ''}
                   </td>
-                  <td className="border-r border-[#262e38] px-2 py-1 text-right whitespace-nowrap">
-                    {fmtRp2(item.harga)}
+                  <td className="border-r border-[#262e38] px-2 py-1">
+                    <RpCell amount={item.harga} />
                   </td>
-                  <td className="px-2 py-1 text-right whitespace-nowrap">{fmtRp2(lineTotal)}</td>
+                  <td className="px-2 py-1">
+                    <RpCell amount={lineTotal} />
+                  </td>
                 </tr>
               );
             })}
@@ -191,20 +202,25 @@ export function SuratPenawaranA4Template({
         <div className="flex-1 px-4 py-1 text-right font-bold italic border-r border-[#262e38]">
           Sub Total
         </div>
-        <div className="w-[118px] px-2 py-1 text-right font-bold whitespace-nowrap">
-          {fmtRp2(calc.dppKomersial)}
+        <div className="w-[118px] px-2 py-1 font-bold">
+          <RpCell amount={calc.dppKomersial} />
         </div>
       </div>
 
       {/* Kotak 5 Ketentuan + Tanda Tangan Pimpinan */}
       <div className="border border-t-0 border-[#262e38] text-[11.5px] flex flex-col">
-        <div className="px-3 py-2.5 space-y-0.5 border-b border-[#262e38]">
-          {terms.map(([k, v]) => (
-            <div key={k} className="flex">
-              <span className="w-36">{k}</span>
-              <span>: {v}</span>
-            </div>
-          ))}
+        <div className="px-3 py-2.5 border-b border-[#262e38]">
+          <table className="border-collapse">
+            <tbody>
+              {terms.map(([k, v]) => (
+                <tr key={k}>
+                  <td className="w-36 py-0.5">{k}</td>
+                  <td className="pr-1.5 py-0.5">:</td>
+                  <td className="py-0.5">{v}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
 
         <div className="px-6 py-3 min-h-[145px] flex items-center">

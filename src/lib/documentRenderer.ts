@@ -1,6 +1,6 @@
 import React from 'react';
 import { ImageResponse } from '@vercel/og';
-import { toSmartTitleCase } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
 import {
   formatDateIndo,
   generateOfficialA4Pdf,
@@ -37,11 +37,20 @@ export interface RenderDocPayload {
   };
 }
 
-const fmtRp2 = (n: number) =>
-  `Rp ${Math.round(n || 0).toLocaleString('en-US', {
+const fmtNum2 = (n: number) =>
+  Math.round(n || 0).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+
+function renderRpSplit(n: number, isDash = false) {
+  return React.createElement(
+    'div',
+    { style: { display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' } },
+    React.createElement('span', null, 'Rp.'),
+    React.createElement('span', null, isDash ? '-' : fmtNum2(n))
+  );
+}
 
 export async function generateApprovedPdfBytes(doc: RenderDocPayload): Promise<Uint8Array> {
   const officialPayload = await toOfficialDocPayload({
@@ -139,7 +148,7 @@ export function createDocumentImageResponse(
             flexDirection: 'column',
             backgroundColor: '#ffffff',
             padding: '24px 28px',
-            fontFamily: 'sans-serif',
+            fontFamily: '"Times New Roman", Times, serif',
             color: '#0f172a',
             position: 'relative',
           },
@@ -193,7 +202,7 @@ export function createDocumentImageResponse(
             ),
             React.createElement(
               'div',
-              { style: { fontSize: 10.5, borderBottom: '1px solid #64748b', marginTop: 2, width: 320, display: 'flex' } },
+              { style: { fontSize: 10.5, marginTop: 2, maxWidth: 340, textDecoration: 'underline', display: 'flex' } },
               clientAddr
             )
           ),
@@ -202,14 +211,38 @@ export function createDocumentImageResponse(
             { style: { display: 'flex', flexDirection: 'column', width: '39%', fontSize: 11 } },
             React.createElement(
               'div',
-              { style: { fontSize: 16, fontWeight: 800, textDecoration: 'underline', marginLeft: 20, marginBottom: 4, display: 'flex' } },
+              { style: { fontSize: 20, fontWeight: 800, textDecoration: 'underline', marginLeft: 18, marginBottom: 4, display: 'flex' } },
               'SURAT JALAN'
             ),
-            React.createElement('div', { style: { display: 'flex' } }, `No       : ${doc.docNumber}`),
-            React.createElement('div', { style: { marginBottom: 6, display: 'flex' } }, `Tanggal  : ${formattedDate}`),
+            React.createElement(
+              'div',
+              { style: { display: 'flex' } },
+              React.createElement('span', { style: { width: 52, display: 'flex' } }, 'No'),
+              React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+              React.createElement('span', { style: { display: 'flex' } }, doc.docNumber)
+            ),
+            React.createElement(
+              'div',
+              { style: { marginBottom: 6, display: 'flex' } },
+              React.createElement('span', { style: { width: 52, display: 'flex' } }, 'Tanggal'),
+              React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+              React.createElement('span', { style: { display: 'flex' } }, formattedDate)
+            ),
             React.createElement('div', { style: { fontWeight: 700, display: 'flex' } }, 'Order Purchase'),
-            React.createElement('div', { style: { display: 'flex' } }, `No       : ${doc.poNumber || '-'}`),
-            React.createElement('div', { style: { display: 'flex' } }, `Tanggal  : ${doc.poDate ? formatDateIndo(doc.poDate) : '-'}`)
+            React.createElement(
+              'div',
+              { style: { display: 'flex' } },
+              React.createElement('span', { style: { width: 52, display: 'flex' } }, 'No'),
+              React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+              React.createElement('span', { style: { display: 'flex' } }, doc.poNumber || '-')
+            ),
+            React.createElement(
+              'div',
+              { style: { display: 'flex' } },
+              React.createElement('span', { style: { width: 52, display: 'flex' } }, 'Tanggal'),
+              React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+              React.createElement('span', { style: { display: 'flex' } }, doc.poDate ? formatDateIndo(doc.poDate) : '-')
+            )
           )
         ),
         React.createElement(
@@ -254,7 +287,7 @@ export function createDocumentImageResponse(
               },
               React.createElement('div', { style: { width: 44, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? String(idx + 1) : ''),
               React.createElement('div', { style: { width: 108, paddingLeft: 8, borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? `${it.qty} ${String(it.unit || 'PCS').trim().toUpperCase()}` : ''),
-              React.createElement('div', { style: { flex: 1, paddingLeft: 10, display: 'flex' } }, it ? toSmartTitleCase(it.description) : '')
+              React.createElement('div', { style: { flex: 1, paddingLeft: 10, display: 'flex' } }, it ? formatItemDescription(it.description) : '')
             );
           })
         ),
@@ -296,7 +329,7 @@ export function createDocumentImageResponse(
           flexDirection: 'column',
           backgroundColor: '#ffffff',
           padding: '38px 44px',
-          fontFamily: 'sans-serif',
+          fontFamily: '"Times New Roman", Times, serif',
           color: '#0f172a',
           position: 'relative',
         },
@@ -347,7 +380,7 @@ export function createDocumentImageResponse(
           React.createElement('div', { style: { fontWeight: 700, marginTop: 2, display: 'flex' } }, clientUpper),
           React.createElement(
             'div',
-            { style: { borderBottom: '1px solid #262e38', paddingBottom: 3, marginTop: 2, width: 270, display: 'flex' } },
+            { style: { textDecoration: 'underline', marginTop: 2, maxWidth: 290, display: 'flex' } },
             clientAddr
           )
         ),
@@ -356,8 +389,20 @@ export function createDocumentImageResponse(
               'div',
               { style: { display: 'flex', flexDirection: 'column', width: '38%' } },
               React.createElement('div', { style: { fontWeight: 700, display: 'flex' } }, 'Purchase Order'),
-              React.createElement('div', { style: { marginTop: 2, display: 'flex' } }, `No       : ${doc.poNumber || '-'}`),
-              React.createElement('div', { style: { marginTop: 2, display: 'flex' } }, `Tanggal  : ${doc.poDate ? formatDateIndo(doc.poDate) : '-'}`)
+              React.createElement(
+                'div',
+                { style: { marginTop: 2, display: 'flex' } },
+                React.createElement('span', { style: { width: 52, display: 'flex' } }, 'No'),
+                React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+                React.createElement('span', { style: { display: 'flex' } }, doc.poNumber || '-')
+              ),
+              React.createElement(
+                'div',
+                { style: { marginTop: 2, display: 'flex' } },
+                React.createElement('span', { style: { width: 52, display: 'flex' } }, 'Tanggal'),
+                React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+                React.createElement('span', { style: { display: 'flex' } }, doc.poDate ? formatDateIndo(doc.poDate) : '-')
+              )
             )
           : null
       ),
@@ -418,9 +463,9 @@ export function createDocumentImageResponse(
             React.createElement('div', { style: { width: 38, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, String(idx + 1)),
             React.createElement('div', { style: { width: 44, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, String(it.qty)),
             React.createElement('div', { style: { width: 48, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, String(it.unit || 'PCS').trim().toUpperCase()),
-            React.createElement('div', { style: { flex: 1, paddingLeft: 8, borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, toSmartTitleCase(it.description)),
-            React.createElement('div', { style: { width: 124, paddingRight: 6, justifyContent: 'flex-end', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, fmtRp2(it.unitPrice)),
-            React.createElement('div', { style: { width: 124, paddingRight: 6, justifyContent: 'flex-end', height: '100%', alignItems: 'center', display: 'flex' } }, fmtRp2(it.qty * it.unitPrice))
+            React.createElement('div', { style: { flex: 1, paddingLeft: 8, borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, formatItemDescription(it.description)),
+            React.createElement('div', { style: { width: 124, padding: '0 6px', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, renderRpSplit(it.unitPrice)),
+            React.createElement('div', { style: { width: 124, padding: '0 6px', height: '100%', alignItems: 'center', display: 'flex' } }, renderRpSplit(it.qty * it.unitPrice))
           )
         ),
         // Filler ruang sisa tabel
@@ -444,7 +489,7 @@ export function createDocumentImageResponse(
               'div',
               { style: { display: 'flex', borderBottom: '1px solid #262e38', fontWeight: 700 } },
               React.createElement('div', { style: { flex: 1, padding: '5px 12px', justifyContent: 'flex-end', fontStyle: 'italic', borderRight: '1px solid #262e38', display: 'flex' } }, 'Sub Total'),
-              React.createElement('div', { style: { width: 124, padding: '5px 6px', justifyContent: 'flex-end', display: 'flex' } }, fmtRp2(doc.subtotal))
+              React.createElement('div', { style: { width: 124, padding: '5px 6px', display: 'flex' } }, renderRpSplit(doc.subtotal))
             ),
             React.createElement(
               'div',
@@ -485,25 +530,25 @@ export function createDocumentImageResponse(
                   'div',
                   { style: { display: 'flex', borderBottom: '1px solid #262e38' } },
                   React.createElement('div', { style: { width: 124, padding: '4px 6px', fontStyle: 'italic', borderRight: '1px solid #262e38', display: 'flex' } }, 'Sub - Total'),
-                  React.createElement('div', { style: { width: 124, padding: '4px 6px', justifyContent: 'flex-end', display: 'flex' } }, fmtRp2(doc.subtotal))
+                  React.createElement('div', { style: { width: 124, padding: '4px 6px', display: 'flex' } }, renderRpSplit(doc.subtotal))
                 ),
                 React.createElement(
                   'div',
                   { style: { display: 'flex', borderBottom: '1px solid #262e38' } },
                   React.createElement('div', { style: { width: 124, padding: '4px 6px', fontStyle: 'italic', borderRight: '1px solid #262e38', display: 'flex' } }, 'PPN 11%'),
-                  React.createElement('div', { style: { width: 124, padding: '4px 6px', justifyContent: 'flex-end', display: 'flex' } }, fmtRp2(doc.ppnAmount))
+                  React.createElement('div', { style: { width: 124, padding: '4px 6px', display: 'flex' } }, renderRpSplit(doc.ppnAmount))
                 ),
                 React.createElement(
                   'div',
                   { style: { display: 'flex', borderBottom: '1px solid #262e38' } },
                   React.createElement('div', { style: { width: 124, padding: '4px 6px', fontStyle: 'italic', borderRight: '1px solid #262e38', display: 'flex' } }, 'Discount'),
-                  React.createElement('div', { style: { width: 124, padding: '4px 6px', justifyContent: 'flex-end', display: 'flex' } }, doc.salesDiscount > 0 ? fmtRp2(doc.salesDiscount) : 'Rp -')
+                  React.createElement('div', { style: { width: 124, padding: '4px 6px', display: 'flex' } }, renderRpSplit(doc.salesDiscount || 0, !(doc.salesDiscount > 0)))
                 ),
                 React.createElement(
                   'div',
                   { style: { display: 'flex', fontWeight: 700 } },
                   React.createElement('div', { style: { width: 124, padding: '4px 6px', borderRight: '1px solid #262e38', display: 'flex' } }, 'Total'),
-                  React.createElement('div', { style: { width: 124, padding: '4px 6px', justifyContent: 'flex-end', display: 'flex' } }, fmtRp2(doc.grandTotal))
+                  React.createElement('div', { style: { width: 124, padding: '4px 6px', display: 'flex' } }, renderRpSplit(doc.grandTotal))
                 )
               )
             ),
@@ -515,12 +560,16 @@ export function createDocumentImageResponse(
                 'div',
                 { style: { display: 'flex', marginTop: 2 } },
                 React.createElement('span', { style: { fontWeight: 700, fontStyle: 'italic', width: 52, display: 'flex' } }, bankName),
-                React.createElement('span', null, `Atas Nama : ${bankHolder}`)
+                React.createElement('span', { style: { width: 88, display: 'flex' } }, 'Atas Nama'),
+                React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+                React.createElement('span', { style: { display: 'flex' } }, bankHolder)
               ),
               React.createElement(
                 'div',
                 { style: { display: 'flex', marginLeft: 52 } },
-                `No Rekening : ${bankNo}`
+                React.createElement('span', { style: { width: 88, display: 'flex' } }, 'No Rekening'),
+                React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+                React.createElement('span', { style: { display: 'flex' } }, bankNo)
               )
             ),
             React.createElement(

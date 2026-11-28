@@ -16,7 +16,7 @@ import { getAdminClient } from '@/lib/supabase-admin';
 import { DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { terbilangRupiah } from '@/lib/terbilang';
-import { toSmartTitleCase } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
 
 export interface OfficialCompanyInfo {
   companyName?: string;
@@ -112,8 +112,78 @@ function sanitizeWinAnsi(input: unknown): string {
     .trim();
 }
 
-const fmtRp2 = (n: number) =>
-  `Rp ${Math.round(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtNum2 = (n: number) =>
+  Math.round(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function drawCurrencyCell(
+  page: PDFPage,
+  leftX: number,
+  rightX: number,
+  y: number,
+  amount: number,
+  font: any,
+  size = 8.2,
+  isDash = false
+) {
+  page.drawText('Rp.', { x: leftX + 5, y, size, font, color: INK });
+  const valStr = isDash ? '-' : fmtNum2(amount);
+  page.drawText(valStr, {
+    x: rightX - 5 - font.widthOfTextAtSize(valStr, size),
+    y,
+    size,
+    font,
+    color: INK,
+  });
+}
+
+function wrapTextLines(text: string, font: any, size: number, maxWidth: number, maxLines = 2): string[] {
+  const words = sanitizeWinAnsi(text).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return ['-'];
+  const lines: string[] = [];
+  let current = '';
+  for (const w of words) {
+    const candidate = current ? `${current} ${w}` : w;
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = w;
+      if (lines.length >= maxLines - 1) break;
+    }
+  }
+  if (current) {
+    lines.push(current);
+  }
+  return lines.slice(0, maxLines);
+}
+
+function drawUnderlinedAddress(
+  page: PDFPage,
+  text: string,
+  x: number,
+  topY: number,
+  lineStep: number,
+  font: any,
+  size: number,
+  maxWidth: number
+) {
+  const lines = wrapTextLines(text || '-', font, size, maxWidth, 2);
+  let lastY = topY;
+  let lastLine = '-';
+  lines.forEach((ln, idx) => {
+    const y = topY - idx * lineStep;
+    page.drawText(ln, { x, y, size, font, color: INK });
+    lastY = y;
+    lastLine = ln;
+  });
+  const lastW = Math.max(20, font.widthOfTextAtSize(lastLine, size));
+  page.drawLine({
+    start: { x, y: lastY - 2.5 },
+    end: { x: x + lastW, y: lastY - 2.5 },
+    thickness: 0.6,
+    color: LINE,
+  });
+}
 
 async function fetchImageBytesSafe(source?: string | null): Promise<Uint8Array | null> {
   const url = (source || '').trim();
@@ -166,29 +236,29 @@ function drawKopSurat(
   compactLeft = false
 ) {
   const topY = A4_H - 36;
-  let drawW = 48;
-  let drawH = 48;
+  let drawW = 54;
+  let drawH = 54;
   if (logo) {
     const ratio = logo.width / Math.max(1, logo.height);
     if (ratio > 1.2) {
-      drawW = Math.min(82, Math.round(48 * ratio));
+      drawW = Math.min(92, Math.round(52 * ratio));
       drawH = Math.round(drawW / ratio);
     } else {
-      drawH = 48;
-      drawW = Math.min(64, Math.round(48 * ratio));
+      drawH = 52;
+      drawW = Math.min(70, Math.round(52 * ratio));
     }
     page.drawImage(logo, { x: M, y: topY - drawH + 2, width: drawW, height: drawH });
   }
-  const xText = logo ? M + drawW + 10 : M;
+  const xText = logo ? M + drawW + 12 : M;
   const name = sanitizeWinAnsi(co.companyName || 'PT. LONTAR PRATAMA JAYA').toUpperCase();
   const addr = sanitizeWinAnsi(co.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya');
   const phone = sanitizeWinAnsi(co.phone || 'Telp. 085101423118 - 081333236454');
   const email = sanitizeWinAnsi(co.email || 'E-mail : lontarpratamajaya@gmail.com');
 
-  page.drawText(name, { x: xText, y: topY - 12, size: compactLeft ? 13 : 17, font: fontBold, color: NAVY });
-  page.drawText(addr, { x: xText, y: topY - 25, size: 8.5, font: fontReg, color: NAVY });
-  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 36, size: 8.5, font: fontReg, color: NAVY });
-  page.drawText(email.startsWith('E-mail') ? email : `E-mail : ${email}`, { x: xText, y: topY - 47, size: 8.5, font: fontReg, color: NAVY });
+  page.drawText(name, { x: xText, y: topY - 12, size: compactLeft ? 13.5 : 18, font: fontBold, color: NAVY });
+  page.drawText(addr, { x: xText, y: topY - 25, size: 8.8, font: fontReg, color: NAVY });
+  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 36, size: 8.8, font: fontReg, color: NAVY });
+  page.drawText(email.startsWith('E-mail') ? email : `E-mail : ${email}`, { x: xText, y: topY - 47, size: 8.8, font: fontReg, color: NAVY });
 
   if (!compactLeft) {
     page.drawLine({ start: { x: M, y: topY - 56 }, end: { x: A4_W - M, y: topY - 56 }, thickness: 1.8, color: INK });
@@ -199,10 +269,10 @@ export async function generateOfficialA4Pdf(payload: OfficialDocPayload): Promis
   const pdf = await PDFDocument.create();
   const isSj = payload.docType === 'surat_jalan';
   const page = pdf.addPage(isSj ? [SJ_W, SJ_H] : [A4_W, A4_H]);
-  const fontReg = await pdf.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const fontItalic = await pdf.embedFont(StandardFonts.HelveticaOblique);
-  const fontBoldItalic = await pdf.embedFont(StandardFonts.HelveticaBoldOblique);
+  const fontReg = await pdf.embedFont(StandardFonts.TimesRoman);
+  const fontBold = await pdf.embedFont(StandardFonts.TimesRomanBold);
+  const fontItalic = await pdf.embedFont(StandardFonts.TimesRomanItalic);
+  const fontBoldItalic = await pdf.embedFont(StandardFonts.TimesRomanBoldItalic);
 
   const co = payload.company || {};
   const [logo, sign, stamp] = await Promise.all([
@@ -248,13 +318,17 @@ function drawInvoiceLayout(
 
   page.drawText('Quote To :', { x: M, y: 690, size: 9, font: f.fontReg, color: INK });
   page.drawText(sanitizeWinAnsi(toSmartTitleCase(d.clientName)).toUpperCase(), { x: M, y: 677, size: 9.5, font: f.fontBold, color: INK });
-  page.drawText(sanitizeWinAnsi(d.clientAddress || '-').slice(0, 62), { x: M, y: 664, size: 8.5, font: f.fontReg, color: INK });
-  page.drawLine({ start: { x: M, y: 659 }, end: { x: M + 210, y: 659 }, thickness: 0.6, color: LINE });
+  drawUnderlinedAddress(page, d.clientAddress || '-', M, 664, 11, f.fontReg, 8.5, 290);
 
   const poX = 365;
+  const poColonX = poX + 42;
   page.drawText('Purchase Order', { x: poX, y: 690, size: 9, font: f.fontBold, color: INK });
-  page.drawText(`No       : ${sanitizeWinAnsi(d.poNumber || '-')}`, { x: poX, y: 677, size: 8.5, font: f.fontReg, color: INK });
-  page.drawText(`Tanggal  : ${sanitizeWinAnsi(d.poDateText || '-')}`, { x: poX, y: 664, size: 8.5, font: f.fontReg, color: INK });
+  page.drawText('No', { x: poX, y: 677, size: 8.5, font: f.fontReg, color: INK });
+  page.drawText(':', { x: poColonX, y: 677, size: 8.5, font: f.fontReg, color: INK });
+  page.drawText(sanitizeWinAnsi(d.poNumber || '-'), { x: poColonX + 7, y: 677, size: 8.5, font: f.fontReg, color: INK });
+  page.drawText('Tanggal', { x: poX, y: 664, size: 8.5, font: f.fontReg, color: INK });
+  page.drawText(':', { x: poColonX, y: 664, size: 8.5, font: f.fontReg, color: INK });
+  page.drawText(sanitizeWinAnsi(d.poDateText || '-'), { x: poColonX + 7, y: 664, size: 8.5, font: f.fontReg, color: INK });
 
   const tblTop = 640;
   const hdr1H = 22;
@@ -292,11 +366,9 @@ function drawInvoiceLayout(
     page.drawText(String(idx + 1), { x: colX[0] + 9, y: rowY, size: 8.5, font: f.fontReg });
     page.drawText(String(it.qty), { x: colX[1] + 8, y: rowY, size: 8.5, font: f.fontReg });
     page.drawText(sanitizeWinAnsi(String(it.unit || 'PCS').trim().toUpperCase()), { x: colX[2] + 6, y: rowY, size: 8.5, font: f.fontReg });
-    page.drawText(sanitizeWinAnsi(toSmartTitleCase(it.description)).slice(0, 48), { x: colX[3] + 6, y: rowY, size: 8.5, font: f.fontReg });
-    const pStr = fmtRp2(it.unitPrice);
-    const tStr = fmtRp2(total);
-    page.drawText(pStr, { x: colX[5] - 5 - f.fontReg.widthOfTextAtSize(pStr, 8), y: rowY, size: 8, font: f.fontReg });
-    page.drawText(tStr, { x: colX[6] - 5 - f.fontReg.widthOfTextAtSize(tStr, 8), y: rowY, size: 8, font: f.fontReg });
+    page.drawText(sanitizeWinAnsi(formatItemDescription(it.description)).slice(0, 50), { x: colX[3] + 6, y: rowY, size: 8.5, font: f.fontReg });
+    drawCurrencyCell(page, colX[4], colX[5], rowY, it.unitPrice, f.fontReg, 8);
+    drawCurrencyCell(page, colX[5], colX[6], rowY, total, f.fontReg, 8);
     rowY -= rowStep;
   });
 
@@ -308,28 +380,34 @@ function drawInvoiceLayout(
   page.drawText('TERBILANG :', { x: M + 8, y: bodyBottom - 18, size: 8.5, font: f.fontItalic, color: INK });
   page.drawText(sanitizeWinAnsi(d.terbilang || 'Nol Rupiah'), { x: M + 8, y: bodyBottom - 36, size: 8.5, font: f.fontBoldItalic, color: INK });
 
-  const sumRows: [string, string, boolean][] = [
-    ['Sub - Total', fmtRp2(d.subtotal), false],
-    ['PPN 11%', fmtRp2(d.ppnAmount), false],
-    ['Discount', d.discount ? fmtRp2(d.discount) : 'Rp -', false],
-    ['Total', fmtRp2(d.grandTotal), true],
+  const sumRows: [string, number, boolean, boolean][] = [
+    ['Sub - Total', d.subtotal, false, false],
+    ['PPN 11%', d.ppnAmount, false, false],
+    ['Discount', d.discount || 0, false, !d.discount],
+    ['Total', d.grandTotal, true, false],
   ];
-  sumRows.forEach(([lbl, val, bold], idx) => {
+  sumRows.forEach(([lbl, val, bold, isDash], idx) => {
     const yRow = bodyBottom - 17 * (idx + 1);
     if (idx > 0) {
       page.drawLine({ start: { x: colX[4], y: yRow + 17 }, end: { x: A4_W - M, y: yRow + 17 }, thickness: 0.6, color: LINE });
     }
     const useFont = bold ? f.fontBold : f.fontItalic;
     page.drawText(lbl, { x: colX[4] + 6, y: yRow + 4, size: 8.5, font: useFont });
-    page.drawText(val, { x: colX[6] - 5 - useFont.widthOfTextAtSize(val, 8.2), y: yRow + 4, size: 8.2, font: useFont });
+    drawCurrencyCell(page, colX[5], colX[6], yRow + 4, val, useFont, 8.2, isDash);
   });
 
   const boxBottom = 40;
   page.drawRectangle({ x: M, y: boxBottom, width: CW, height: sumBottom - boxBottom, borderColor: LINE, borderWidth: 1 });
   page.drawText('Pembayaran ditransfer ke Rekening :', { x: M + 28, y: 238, size: 8.5, font: f.fontReg });
+  const bankLblX = M + 68;
+  const bankColonX = bankLblX + 62;
   page.drawText(sanitizeWinAnsi(co.bankName || 'BCA'), { x: M + 28, y: 223, size: 9, font: f.fontBoldItalic });
-  page.drawText(`Atas Nama    : ${sanitizeWinAnsi(co.bankAccountHolder || 'PT LONTAR PRATAMA JAYA')}`, { x: M + 68, y: 223, size: 8.5, font: f.fontReg });
-  page.drawText(`No Rekening  : ${sanitizeWinAnsi(co.bankAccountNumber || '4540308492')}`, { x: M + 68, y: 209, size: 8.5, font: f.fontReg });
+  page.drawText('Atas Nama', { x: bankLblX, y: 223, size: 8.5, font: f.fontReg });
+  page.drawText(':', { x: bankColonX, y: 223, size: 8.5, font: f.fontReg });
+  page.drawText(sanitizeWinAnsi(co.bankAccountHolder || 'PT LONTAR PRATAMA JAYA'), { x: bankColonX + 7, y: 223, size: 8.5, font: f.fontReg });
+  page.drawText('No Rekening', { x: bankLblX, y: 209, size: 8.5, font: f.fontReg });
+  page.drawText(':', { x: bankColonX, y: 209, size: 8.5, font: f.fontReg });
+  page.drawText(sanitizeWinAnsi(co.bankAccountNumber || '4540308492'), { x: bankColonX + 7, y: 209, size: 8.5, font: f.fontReg });
   // Garis horizontal penuh di bawah baris No Rekening
   page.drawLine({ start: { x: M, y: 196 }, end: { x: A4_W - M, y: 196 }, thickness: 0.8, color: LINE });
 
@@ -368,8 +446,7 @@ function drawPenawaranLayout(
 
   page.drawText('Quote To :', { x: M, y: 690, size: 9, font: f.fontReg });
   page.drawText(sanitizeWinAnsi(toSmartTitleCase(d.clientName)).toUpperCase(), { x: M, y: 677, size: 9.5, font: f.fontBold });
-  page.drawText(sanitizeWinAnsi(d.clientAddress || '-').slice(0, 70), { x: M, y: 664, size: 8.5, font: f.fontReg });
-  page.drawLine({ start: { x: M, y: 659 }, end: { x: M + 180, y: 659 }, thickness: 0.6, color: LINE });
+  drawUnderlinedAddress(page, d.clientAddress || '-', M, 664, 11, f.fontReg, 8.5, 320);
 
   page.drawText('Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :', { x: M, y: 638, size: 8.8, font: f.fontReg });
 
@@ -400,11 +477,9 @@ function drawPenawaranLayout(
     page.drawText(String(idx + 1), { x: colX[0] + 9, y: rowY, size: 8.5, font: f.fontReg });
     page.drawText(String(it.qty), { x: colX[1] + 8, y: rowY, size: 8.5, font: f.fontReg });
     page.drawText(sanitizeWinAnsi(String(it.unit || 'PCS').trim().toUpperCase()), { x: colX[2] + 6, y: rowY, size: 8.5, font: f.fontReg });
-    page.drawText(sanitizeWinAnsi(toSmartTitleCase(it.description)).slice(0, 48), { x: colX[3] + 6, y: rowY, size: 8.5, font: f.fontReg });
-    const pStr = fmtRp2(it.unitPrice);
-    const tStr = fmtRp2(total);
-    page.drawText(pStr, { x: colX[5] - 5 - f.fontReg.widthOfTextAtSize(pStr, 8), y: rowY, size: 8, font: f.fontReg });
-    page.drawText(tStr, { x: colX[6] - 5 - f.fontReg.widthOfTextAtSize(tStr, 8), y: rowY, size: 8, font: f.fontReg });
+    page.drawText(sanitizeWinAnsi(formatItemDescription(it.description)).slice(0, 50), { x: colX[3] + 6, y: rowY, size: 8.5, font: f.fontReg });
+    drawCurrencyCell(page, colX[4], colX[5], rowY, it.unitPrice, f.fontReg, 8);
+    drawCurrencyCell(page, colX[5], colX[6], rowY, total, f.fontReg, 8);
     rowY -= rowStep;
   });
 
@@ -412,8 +487,7 @@ function drawPenawaranLayout(
   page.drawRectangle({ x: M, y: subY, width: CW, height: 20, borderColor: LINE, borderWidth: 1 });
   page.drawLine({ start: { x: colX[5], y: bodyBottom }, end: { x: colX[5], y: subY }, thickness: 0.8, color: LINE });
   page.drawText('Sub Total', { x: colX[3] + 135, y: subY + 6, size: 9, font: f.fontBoldItalic });
-  const stStr = fmtRp2(d.subtotal);
-  page.drawText(stStr, { x: colX[6] - 5 - f.fontBold.widthOfTextAtSize(stStr, 8.5), y: subY + 6, size: 8.5, font: f.fontBold });
+  drawCurrencyCell(page, colX[5], colX[6], subY + 6, d.subtotal, f.fontBold, 8.5);
 
   const boxBottom = 40;
   page.drawRectangle({ x: M, y: boxBottom, width: CW, height: subY - boxBottom, borderColor: LINE, borderWidth: 1 });
@@ -427,7 +501,8 @@ function drawPenawaranLayout(
   let ty = subY - 18;
   terms.forEach(([k, v]) => {
     page.drawText(k, { x: M + 8, y: ty, size: 8.5, font: f.fontReg });
-    page.drawText(`: ${sanitizeWinAnsi(v)}`, { x: M + 112, y: ty, size: 8.5, font: f.fontReg });
+    page.drawText(':', { x: M + 106, y: ty, size: 8.5, font: f.fontReg });
+    page.drawText(sanitizeWinAnsi(v), { x: M + 114, y: ty, size: 8.5, font: f.fontReg });
     ty -= 14;
   });
   page.drawLine({ start: { x: M, y: ty + 4 }, end: { x: A4_W - M, y: ty + 4 }, thickness: 0.7, color: LINE });
@@ -452,37 +527,50 @@ function drawSuratJalanLayout(
   f: any
 ) {
   const topY = SJ_H - SJ_M; // 374.85
-  const xText = logo ? SJ_M + 44 : SJ_M;
+  const xText = logo ? SJ_M + 48 : SJ_M;
   if (logo) {
-    page.drawImage(logo, { x: SJ_M, y: topY - 38, width: 38, height: 38 });
+    page.drawImage(logo, { x: SJ_M, y: topY - 40, width: 42, height: 42 });
   }
   const name = sanitizeWinAnsi(co.companyName || 'PT. LONTAR PRATAMA JAYA').toUpperCase();
   const addr = sanitizeWinAnsi(co.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya');
   const phone = sanitizeWinAnsi(co.phone || '085101423118 - 081333236454');
   const email = sanitizeWinAnsi(co.email || 'lontarpratamajaya@gmail.com');
 
-  page.drawText(name, { x: xText, y: topY - 10, size: 12, font: f.fontBold, color: NAVY });
-  page.drawText(addr, { x: xText, y: topY - 20, size: 7.8, font: f.fontReg, color: NAVY });
-  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 29, size: 7.8, font: f.fontReg, color: NAVY });
-  page.drawText(email.startsWith('E-mail') ? email : `E-mail : ${email}`, { x: xText, y: topY - 38, size: 7.8, font: f.fontReg, color: NAVY });
+  page.drawText(name, { x: xText, y: topY - 10, size: 13.5, font: f.fontBold, color: NAVY });
+  page.drawText(addr, { x: xText, y: topY - 21, size: 8.2, font: f.fontReg, color: NAVY });
+  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 30, size: 8.2, font: f.fontReg, color: NAVY });
+  page.drawText(email.startsWith('E-mail') ? email : `E-mail : ${email}`, { x: xText, y: topY - 39, size: 8.2, font: f.fontReg, color: NAVY });
 
-  // Kanan Atas: SURAT JALAN + Order Purchase
+  // Kanan Atas: SURAT JALAN (+3pt = 15.5pt Bold) + Order Purchase (titik dua sejajar vertikal)
   const rx = 430;
-  page.drawText('SURAT JALAN', { x: rx + 24, y: topY - 11, size: 12.5, font: f.fontBold, color: INK });
-  page.drawLine({ start: { x: rx + 24, y: topY - 13.5 }, end: { x: rx + 111, y: topY - 13.5 }, thickness: 1, color: INK });
-  page.drawText(`No       : ${sanitizeWinAnsi(d.docNumber)}`, { x: rx, y: topY - 26, size: 8.2, font: f.fontReg });
-  page.drawText(`Tanggal  : ${sanitizeWinAnsi(d.docDateText)}`, { x: rx, y: topY - 37, size: 8.2, font: f.fontReg });
+  const sjColonX = rx + 42;
+  const sjTitle = 'SURAT JALAN';
+  const sjTitleW = f.fontBold.widthOfTextAtSize(sjTitle, 15.5);
+  page.drawText(sjTitle, { x: rx + 20, y: topY - 12, size: 15.5, font: f.fontBold, color: INK });
+  page.drawLine({ start: { x: rx + 20, y: topY - 15 }, end: { x: rx + 20 + sjTitleW, y: topY - 15 }, thickness: 1.1, color: INK });
 
-  page.drawText('Order Purchase', { x: rx, y: topY - 54, size: 8.8, font: f.fontBold });
-  page.drawText(`No       : ${sanitizeWinAnsi(d.poNumber || '-')}`, { x: rx, y: topY - 65, size: 8.2, font: f.fontReg });
-  page.drawText(`Tanggal  : ${sanitizeWinAnsi(d.poDateText || '-')}`, { x: rx, y: topY - 76, size: 8.2, font: f.fontReg });
+  page.drawText('No', { x: rx, y: topY - 28, size: 8.5, font: f.fontReg });
+  page.drawText(':', { x: sjColonX, y: topY - 28, size: 8.5, font: f.fontReg });
+  page.drawText(sanitizeWinAnsi(d.docNumber), { x: sjColonX + 7, y: topY - 28, size: 8.5, font: f.fontReg });
 
-  // Kiri: Kepada Yth. + garis alamat
+  page.drawText('Tanggal', { x: rx, y: topY - 39, size: 8.5, font: f.fontReg });
+  page.drawText(':', { x: sjColonX, y: topY - 39, size: 8.5, font: f.fontReg });
+  page.drawText(sanitizeWinAnsi(d.docDateText), { x: sjColonX + 7, y: topY - 39, size: 8.5, font: f.fontReg });
+
+  page.drawText('Order Purchase', { x: rx, y: topY - 55, size: 9, font: f.fontBold });
+  page.drawText('No', { x: rx, y: topY - 66, size: 8.5, font: f.fontReg });
+  page.drawText(':', { x: sjColonX, y: topY - 66, size: 8.5, font: f.fontReg });
+  page.drawText(sanitizeWinAnsi(d.poNumber || '-'), { x: sjColonX + 7, y: topY - 66, size: 8.5, font: f.fontReg });
+
+  page.drawText('Tanggal', { x: rx, y: topY - 77, size: 8.5, font: f.fontReg });
+  page.drawText(':', { x: sjColonX, y: topY - 77, size: 8.5, font: f.fontReg });
+  page.drawText(sanitizeWinAnsi(d.poDateText || '-'), { x: sjColonX + 7, y: topY - 77, size: 8.5, font: f.fontReg });
+
+  // Kiri: Kepada Yth. + garis alamat mengikuti panjang huruf terakhir
   page.drawText('Kepada Yth.', { x: SJ_M, y: topY - 52, size: 8.5, font: f.fontBold });
-  page.drawText(sanitizeWinAnsi(toSmartTitleCase(d.clientName)).toUpperCase(), { x: SJ_M, y: topY - 63, size: 8.8, font: f.fontBold });
-  page.drawLine({ start: { x: SJ_M, y: topY - 65.5 }, end: { x: SJ_M + 260, y: topY - 65.5 }, thickness: 0.5, color: MUTED });
-  page.drawText(sanitizeWinAnsi(d.clientAddress || '-').slice(0, 68), { x: SJ_M, y: topY - 76, size: 8, font: f.fontReg });
-  page.drawLine({ start: { x: SJ_M, y: topY - 78.5 }, end: { x: SJ_M + 260, y: topY - 78.5 }, thickness: 0.5, color: MUTED });
+  const sjClientName = sanitizeWinAnsi(toSmartTitleCase(d.clientName)).toUpperCase();
+  page.drawText(sjClientName, { x: SJ_M, y: topY - 63, size: 9, font: f.fontBold });
+  drawUnderlinedAddress(page, d.clientAddress || '-', SJ_M, topY - 75, 10, f.fontReg, 8.2, 340);
 
   page.drawText('Bersama ini kami kirimkan sejumlah barang berikut ini :', { x: SJ_M, y: topY - 93, size: 8.2, font: f.fontReg });
 
@@ -513,7 +601,7 @@ function drawSuratJalanLayout(
       const ty = yLine + rowH / 2 - 2.8;
       page.drawText(String(r + 1), { x: colX[0] + 13, y: ty, size: 8.3, font: f.fontReg });
       page.drawText(`${it.qty} ${sanitizeWinAnsi(String(it.unit || 'PCS').trim().toUpperCase())}`, { x: colX[1] + 10, y: ty, size: 8.3, font: f.fontReg });
-      page.drawText(sanitizeWinAnsi(toSmartTitleCase(it.description)).slice(0, 88), { x: colX[2] + 10, y: ty, size: 8.3, font: f.fontReg });
+      page.drawText(sanitizeWinAnsi(formatItemDescription(it.description)).slice(0, 88), { x: colX[2] + 10, y: ty, size: 8.3, font: f.fontReg });
     }
   }
 
@@ -733,8 +821,8 @@ export async function toOfficialDocPayload(
     poDateText: payload.poDate ? formatDateIndo(payload.poDate) : undefined,
     items: payload.items.map((it) => ({
       qty: it.qty,
-      unit: toSmartTitleCase(it.unit || 'Pcs') || 'Pcs',
-      description: toSmartTitleCase(it.description),
+      unit: String(it.unit || 'PCS').trim().toUpperCase() || 'PCS',
+      description: formatItemDescription(it.description),
       unitPrice: it.unitPrice,
     })),
     subtotal: payload.subtotal ?? calc.subtotal,

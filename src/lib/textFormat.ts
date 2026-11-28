@@ -1,4 +1,4 @@
-export { toSmartTitleCase } from '@/lib/docNumbering';
+export { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
 
 /** Format kode dokumen / nomor bukti potong / SKU menjadi huruf besar penuh (UPPERCASE). */
 export function toUpperCode(text: string): string {

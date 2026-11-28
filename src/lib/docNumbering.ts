@@ -82,3 +82,25 @@ export function toSmartTitleCase(text: string): string {
     })
     .join(' ');
 }
+
+/**
+ * Format uraian barang/jasa:
+ * - Kata yang sudah ditulis HURUF KAPITAL SEMUA dipertahankan tetap HURUF KAPITAL.
+ * - Kata huruf kecil/campuran otomatis diubah ke Smart Title Case.
+ */
+export function formatItemDescription(text: string): string {
+  const normalized = (text || '').trim().replace(/\s+/g, ' ');
+  if (!normalized) return '';
+  return normalized
+    .split(' ')
+    .map((word) => {
+      const hasLetter = /[a-zA-Z]/.test(word);
+      if (hasLetter && word === word.toUpperCase()) {
+        return word;
+      }
+      const bare = word.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+      if (UPPERCASE_TOKENS.has(bare)) return word.toUpperCase();
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}

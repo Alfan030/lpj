@@ -10,6 +10,7 @@
   padding: 12mm;
   background: #ffffff;
   color: #0f172a;
+  font-family: "Times New Roman", Times, serif;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -23,6 +24,7 @@
   padding: 7.5mm 8mm;
   background: #ffffff;
   color: #0f172a;
+  font-family: "Times New Roman", Times, serif;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

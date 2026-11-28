@@ -1,6 +1,6 @@
 import { DEFAULT_AI_MODEL, FALLBACK_AI_MODEL } from '@/lib/aiModels';
 import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
-import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
+import { toSmartTitleCase, toUpperCode, formatItemDescription } from '@/lib/textFormat';
 
 export interface ChatTurn {
   role: 'user' | 'assistant';
@@ -143,7 +143,7 @@ function cleanItems(raw: unknown, withPrice: boolean) {
   if (!Array.isArray(raw)) return [];
   return raw
     .map((it: any) => ({
-      description: toSmartTitleCase(toStr(it?.description ?? it?.name)),
+      description: formatItemDescription(toStr(it?.description ?? it?.name)),
       qty: toQty(it?.qty),
       unitPrice: withPrice ? toMoney(it?.unitPrice ?? it?.price) : 0,
       unit: (toStr(it?.unit) || 'PCS').toUpperCase(),

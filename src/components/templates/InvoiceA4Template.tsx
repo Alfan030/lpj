@@ -3,7 +3,7 @@
 import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
-import { toSmartTitleCase } from '@/lib/docNumbering';
+import { toSmartTitleCase, formatItemDescription } from '@/lib/docNumbering';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import '@/styles/a4-official-print.css';
@@ -22,11 +22,20 @@ interface InvoiceA4TemplateProps {
   ttdUrl?: string | null;
 }
 
-const fmtRp2 = (n: number) =>
-  `Rp ${Math.round(n || 0).toLocaleString('en-US', {
+const fmtNum2 = (n: number) =>
+  Math.round(n || 0).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+
+function RpCell({ amount, isDash = false }: { amount: number; isDash?: boolean }) {
+  return (
+    <div className="flex justify-between items-center w-full whitespace-nowrap">
+      <span>Rp.</span>
+      <span>{isDash ? '-' : fmtNum2(amount)}</span>
+    </div>
+  );
+}
 
 export function InvoiceA4Template({
   client,
@@ -75,10 +84,10 @@ export function InvoiceA4Template({
     <div
       id="invoice-a4-template"
       className="lpj-a4-page bg-white text-[#0f172a]"
-      style={{ margin: '0 auto', fontFamily: 'Arial, Helvetica, sans-serif' }}
+      style={{ margin: '0 auto', fontFamily: '"Times New Roman", Times, serif' }}
     >
-      {/* Kop Surat Resmi */}
-      <div className="flex items-start gap-3 border-b-[2px] border-[#0f172a] pb-2.5 mb-3">
+      {/* Kop Surat Resmi (lebar penuh 100%) */}
+      <div className="w-full flex items-start gap-3 border-b-[2px] border-[#0f172a] pb-2.5 mb-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/logo-lontar.png"
@@ -87,7 +96,7 @@ export function InvoiceA4Template({
           height={64}
           className="w-16 h-16 object-contain shrink-0"
         />
-        <div className="flex flex-col leading-snug" style={{ color: '#1c3b73' }}>
+        <div className="flex-1 flex flex-col leading-snug" style={{ color: '#1c3b73' }}>
           <h2 className="text-[21px] font-extrabold uppercase tracking-wide leading-tight">
             {(companySettings.company_name || 'PT. LONTAR PRATAMA JAYA').toUpperCase()}
           </h2>
@@ -121,21 +130,23 @@ export function InvoiceA4Template({
         <div className="w-[54%]">
           <p>Quote To :</p>
           <p className="font-bold mt-0.5">{clientDisplay}</p>
-          <p className="text-[11px] mt-0.5 pb-1 border-b border-[#262e38] max-w-[280px]">
-            {clientAddr}
+          <p className="text-[11px] mt-0.5 max-w-[300px]">
+            <span className="underline underline-offset-2">{clientAddr}</span>
           </p>
         </div>
         <div className="w-[42%] pl-4">
           <p className="font-bold">Purchase Order</p>
-          <table className="text-[11.5px] mt-0.5">
+          <table className="text-[11.5px] mt-0.5 border-collapse">
             <tbody>
               <tr>
-                <td className="pr-3">No</td>
-                <td>: {poNumber || '-'}</td>
+                <td className="pr-2">No</td>
+                <td className="pr-1.5">:</td>
+                <td>{poNumber || '-'}</td>
               </tr>
               <tr>
-                <td className="pr-3">Tanggal</td>
-                <td>: {formattedPoDate}</td>
+                <td className="pr-2">Tanggal</td>
+                <td className="pr-1.5">:</td>
+                <td>{formattedPoDate}</td>
               </tr>
             </tbody>
           </table>
@@ -181,15 +192,17 @@ export function InvoiceA4Template({
                   <td className="border-r border-[#262e38] px-1 py-1 text-center">{idx + 1}</td>
                   <td className="border-r border-[#262e38] px-1.5 py-1 text-center">{item.qty}</td>
                   <td className="border-r border-[#262e38] px-1.5 py-1 text-center">
-                    {toSmartTitleCase(item.satuan || 'Pcs')}
+                    {(item.satuan || 'PCS').trim().toUpperCase()}
                   </td>
                   <td className="border-r border-[#262e38] px-2 py-1">
-                    {item.nama ? toSmartTitleCase(item.nama) : ''}
+                    {item.nama ? formatItemDescription(item.nama) : ''}
                   </td>
-                  <td className="border-r border-[#262e38] px-2 py-1 text-right whitespace-nowrap">
-                    {fmtRp2(item.harga)}
+                  <td className="border-r border-[#262e38] px-2 py-1">
+                    <RpCell amount={item.harga} />
                   </td>
-                  <td className="px-2 py-1 text-right whitespace-nowrap">{fmtRp2(lineTotal)}</td>
+                  <td className="px-2 py-1">
+                    <RpCell amount={lineTotal} />
+                  </td>
                 </tr>
               );
             })}
@@ -214,28 +227,28 @@ export function InvoiceA4Template({
         <div className="w-[236px] flex flex-col">
           <div className="flex border-b border-[#262e38]">
             <div className="w-[118px] px-2 py-1 italic border-r border-[#262e38]">Sub - Total</div>
-            <div className="w-[118px] px-2 py-1 text-right whitespace-nowrap">
-              {fmtRp2(calc.subtotal)}
+            <div className="w-[118px] px-2 py-1">
+              <RpCell amount={calc.subtotal} />
             </div>
           </div>
           <div className="flex border-b border-[#262e38]">
             <div className="w-[118px] px-2 py-1 italic border-r border-[#262e38]">
               {ppnRate > 0 ? `PPN ${ppnRate}%` : 'PPN 0%'}
             </div>
-            <div className="w-[118px] px-2 py-1 text-right whitespace-nowrap">
-              {fmtRp2(calc.ppnAmount)}
+            <div className="w-[118px] px-2 py-1">
+              <RpCell amount={calc.ppnAmount} />
             </div>
           </div>
           <div className="flex border-b border-[#262e38]">
             <div className="w-[118px] px-2 py-1 italic border-r border-[#262e38]">Discount</div>
-            <div className="w-[118px] px-2 py-1 text-right whitespace-nowrap">
-              {totalDiscount > 0 ? fmtRp2(totalDiscount) : 'Rp -'}
+            <div className="w-[118px] px-2 py-1">
+              <RpCell amount={totalDiscount} isDash={totalDiscount <= 0} />
             </div>
           </div>
           <div className="flex font-bold">
             <div className="w-[118px] px-2 py-1 border-r border-[#262e38]">Total</div>
-            <div className="w-[118px] px-2 py-1 text-right whitespace-nowrap">
-              {fmtRp2(calc.grandTotal)}
+            <div className="w-[118px] px-2 py-1">
+              <RpCell amount={calc.grandTotal} />
             </div>
           </div>
         </div>
@@ -245,19 +258,24 @@ export function InvoiceA4Template({
       <div className="border border-t-0 border-[#262e38] text-[11.5px] flex flex-col justify-between min-h-[190px]">
         <div className="px-6 py-2.5 border-b border-[#262e38]">
           <p>Pembayaran ditransfer ke Rekening :</p>
-          <div className="flex items-center mt-0.5">
+          <div className="flex items-start mt-0.5">
             <span className="w-14 font-bold italic">
               {companySettings.bank_name || 'BCA'}
             </span>
-            <span className="w-24">Atas Nama</span>
-            <span>
-              : {companySettings.bank_account_holder || 'PT LONTAR PRATAMA JAYA'}
-            </span>
-          </div>
-          <div className="flex items-center">
-            <span className="w-14" />
-            <span className="w-24">No Rekening</span>
-            <span>: {companySettings.bank_account_number || '4540308492'}</span>
+            <table className="border-collapse">
+              <tbody>
+                <tr>
+                  <td className="w-24 pr-1">Atas Nama</td>
+                  <td className="pr-1.5">:</td>
+                  <td>{companySettings.bank_account_holder || 'PT LONTAR PRATAMA JAYA'}</td>
+                </tr>
+                <tr>
+                  <td className="w-24 pr-1">No Rekening</td>
+                  <td className="pr-1.5">:</td>
+                  <td>{companySettings.bank_account_number || '4540308492'}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
