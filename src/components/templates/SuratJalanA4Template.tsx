@@ -4,6 +4,7 @@ import { Client, useStore, DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { SuratJalanItem } from '@/components/forms/SuratJalanTable';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
+import '@/styles/a4-official-print.css';
 
 interface SuratJalanA4TemplateProps {
   client: Client | null;
@@ -35,13 +36,9 @@ export function SuratJalanA4Template({
   return (
     <div
       id="surat-jalan-a4-template"
-      className="bg-white text-black flex flex-col"
+      className="lpj-a4-page bg-white text-black"
       style={{
-        width: '240mm',
-        minHeight: '140mm',
-        padding: '8mm 12mm',
         margin: '0 auto',
-        boxSizing: 'border-box',
       }}
     >
       <div className="flex justify-between items-start mb-6">
@@ -115,7 +112,8 @@ export function SuratJalanA4Template({
         <p>Bersama ini kami kirimkan sejumlah barang berikut ini :</p>
       </div>
 
-      <table className="w-full border-collapse border border-black mb-12 text-sm">
+      <div className="lpj-fixed-table-wrap mb-6">
+      <table className="w-full border-collapse border border-black text-sm">
         <thead className="bg-gray-100 font-bold">
           <tr>
             <th className="border border-black p-2 w-10 text-center">NO</th>
@@ -135,17 +133,16 @@ export function SuratJalanA4Template({
               <td className="border border-black p-2">{item.keterangan || '-'}</td>
             </tr>
           ))}
-          {Array.from({ length: 2 }).map((_, i) => (
-            <tr key={`empty-${i}`}>
-              <td className="border border-black p-2 text-center text-transparent h-8">-</td>
-              <td className="border border-black p-2 text-transparent">-</td>
-              <td className="border border-black p-2 text-transparent">-</td>
-              <td className="border border-black p-2 text-transparent">-</td>
-              <td className="border border-black p-2 text-transparent">-</td>
-            </tr>
-          ))}
+          <tr className="lpj-filler-row">
+            <td className="border border-black p-2 text-transparent">-</td>
+            <td className="border border-black p-2 text-transparent">-</td>
+            <td className="border border-black p-2 text-transparent">-</td>
+            <td className="border border-black p-2 text-transparent">-</td>
+            <td className="border border-black p-2 text-transparent">-</td>
+          </tr>
         </tbody>
       </table>
+      </div>
 
       <div className="flex justify-between text-sm mt-8 px-10">
         <div className="w-1/3 text-center flex flex-col items-center">

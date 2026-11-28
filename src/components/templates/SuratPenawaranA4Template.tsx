@@ -5,6 +5,7 @@ import { InvoiceItem } from '@/components/forms/DynamicInvoiceTable';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
+import '@/styles/a4-official-print.css';
 
 interface SuratPenawaranA4TemplateProps {
   client: Client | null;
@@ -56,13 +57,9 @@ export function SuratPenawaranA4Template({
   return (
     <div
       id="surat-penawaran-a4-template"
-      className="bg-white text-black flex flex-col relative"
+      className="lpj-a4-page bg-white text-black relative"
       style={{
-        width: '210mm',
-        minHeight: '297mm',
-        padding: '12mm 15mm',
         margin: '0 auto',
-        boxSizing: 'border-box',
       }}
     >
       <div className="flex items-start gap-4 mb-4 border-b-2 border-black pb-2">
@@ -118,6 +115,7 @@ export function SuratPenawaranA4Template({
         <p>Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :</p>
       </div>
 
+      <div className="lpj-fixed-table-wrap">
       <table className="w-full border-collapse border-2 border-black mb-1 text-sm">
         <thead className="bg-gray-100 font-bold">
           <tr>
@@ -153,7 +151,7 @@ export function SuratPenawaranA4Template({
               </td>
             </tr>
           ))}
-          <tr className="h-24 align-top">
+          <tr className="lpj-filler-row align-top">
             <td className="border-x border-black border-b-2 border-black"></td>
             <td className="border-b-2 border-black border-r-0"></td>
             <td className="border-r border-black border-b-2 border-black"></td>
@@ -198,6 +196,7 @@ export function SuratPenawaranA4Template({
           </tr>
         </tbody>
       </table>
+      </div>
 
       <div className="border-2 border-black border-t-0 p-2 text-sm font-semibold mb-0 flex flex-col gap-0.5">
         <div className="flex">

@@ -6,6 +6,7 @@ import { formatNumber } from '@/utils/format';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
+import '@/styles/a4-official-print.css';
 
 interface InvoiceA4TemplateProps {
   client: Client | null;
@@ -57,13 +58,9 @@ export function InvoiceA4Template({
   return (
     <div
       id="invoice-a4-template"
-      className="bg-white text-black"
+      className="lpj-a4-page bg-white text-black"
       style={{
-        width: '210mm',
-        minHeight: '297mm',
-        padding: '15mm 20mm',
         margin: '0 auto',
-        boxSizing: 'border-box',
       }}
     >
       <div className="w-full mb-6 text-center border-b-2 border-black pb-4">
@@ -130,6 +127,7 @@ export function InvoiceA4Template({
         </div>
       </div>
 
+      <div className="lpj-fixed-table-wrap">
       <table className="w-full border-collapse border border-black text-sm">
         <thead className="bg-[#b8d1e0] font-bold text-center">
           <tr>
@@ -168,15 +166,13 @@ export function InvoiceA4Template({
               </tr>
             );
           })}
-          {Array.from({ length: 2 }).map((_, i) => (
-            <tr key={`empty-${i}`}>
-              <td className="border-x border-black p-1 text-center text-transparent h-6">-</td>
-              <td className="border-x border-black p-1 text-transparent h-6">-</td>
-              <td className="border-x border-black p-1 text-transparent h-6">-</td>
-              <td className="border-x border-black p-1 text-transparent h-6">-</td>
-              <td className="border-x border-black p-1 text-transparent h-6">-</td>
-            </tr>
-          ))}
+          <tr className="lpj-filler-row">
+            <td className="border-x border-black p-1 text-transparent">-</td>
+            <td className="border-x border-black p-1 text-transparent">-</td>
+            <td className="border-x border-black p-1 text-transparent">-</td>
+            <td className="border-x border-black p-1 text-transparent">-</td>
+            <td className="border-x border-black p-1 text-transparent">-</td>
+          </tr>
           <tr className="border-t border-black">
             <td colSpan={5} className="p-0 border-0 h-0"></td>
           </tr>
@@ -261,6 +257,7 @@ export function InvoiceA4Template({
           </tr>
         </tfoot>
       </table>
+      </div>
 
       <div className="flex justify-start text-sm mt-8">
         <div className="text-center flex flex-col items-center ml-8">

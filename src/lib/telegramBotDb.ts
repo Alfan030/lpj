@@ -3,6 +3,7 @@ import { getAdminClient } from '@/lib/supabase-admin';
 import { DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { terbilangRupiah } from '@/lib/terbilang';
 import type { RenderDocPayload } from '@/lib/documentRenderer';
+import { formatOfficialDocNumber } from '@/lib/docNumbering';
 import { newActivationToken, normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
 
@@ -128,20 +129,11 @@ async function buildNextDocNumber(
   sb: ReturnType<typeof getBotSupabaseClient>,
   docType: 'invoice' | 'surat_jalan' | 'penawaran',
   clientName: string,
-  prefixes: { invoicePrefix: string; suratJalanPrefix: string; penawaranPrefix: string }
+  _prefixes: { invoicePrefix: string; suratJalanPrefix: string; penawaranPrefix: string }
 ): Promise<string> {
   const today = new Date();
   const month = today.getMonth() + 1;
   const year = today.getFullYear();
-  const romanMonths = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
-  const romanMonth = romanMonths[month - 1];
-
-  const prefix =
-    docType === 'invoice'
-      ? prefixes.invoicePrefix
-      : docType === 'penawaran'
-      ? prefixes.penawaranPrefix
-      : prefixes.suratJalanPrefix;
 
   const webType =
     docType === 'invoice'
@@ -149,13 +141,6 @@ async function buildNextDocNumber(
       : docType === 'penawaran'
       ? 'Surat Penawaran'
       : 'Surat Jalan';
-
-  const cleanName = clientName.replace(/^(PT\.?|CV\.?|UD\.?)\s+/i, '').trim();
-  const initials = cleanName
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((w) => w[0].toUpperCase())
-    .join('');
 
   let nextNum = 1;
   try {
@@ -168,17 +153,23 @@ async function buildNextDocNumber(
       .limit(1);
 
     if (data && data.length > 0) {
-      const lastDigits = String(data[0].nomor_internal || '').split('/').pop();
-      nextNum = (parseInt(lastDigits || '0', 10) || 0) + 1;
+      const lastNo = String(data[0].nomor_internal || '');
+      const headSegment = lastNo.split('/')[0] || '';
+      const seqCandidate = headSegment.length >= 6 ? headSegment.slice(4) : lastNo.split('/').pop();
+      const parsed = parseInt(seqCandidate || '0', 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        nextNum = parsed + 1;
+      }
     }
   } catch {
-    nextNum = Math.floor(Date.now() / 1000) % 10000;
+    nextNum = (Math.floor(Date.now() / 1000) % 90) + 1;
   }
 
-  const formatNum = String(nextNum).padStart(4, '0');
-  return initials
-    ? `${prefix}/${initials}/${romanMonth}/${formatNum}`
-    : `${prefix}/${romanMonth}/${formatNum}`;
+  return formatOfficialDocNumber({
+    date: today,
+    sequence: nextNum,
+    clientName: clientName || 'UMUM',
+  });
 }
 
 export const supabaseBotDb: BotDbAdapter = {

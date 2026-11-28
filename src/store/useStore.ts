@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { supabase } from '@/lib/supabase';
+import { formatOfficialDocNumber } from '@/lib/docNumbering';
 import type { FiscalAssetGroup } from '@/lib/sptCoretaxEngine';
 
 export interface Client {
@@ -774,27 +775,7 @@ export const useStore = create<StoreState>((set, get) => ({
     const month = today.getMonth() + 1;
     const year = today.getFullYear();
 
-    const romanMonths = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
-    const romanMonth = romanMonths[month - 1];
-
-    const settings = get().companySettings || DEFAULT_COMPANY_SETTINGS;
-    const prefix =
-      type === 'Invoice'
-        ? settings.invoice_prefix || 'INV/LPJ'
-        : type === 'Surat Penawaran'
-        ? settings.penawaran_prefix || 'SPH/LPJ'
-        : settings.surat_jalan_prefix || 'SJ/LPJ';
-
-    let clientInitials = '';
-    if (clientName) {
-      const cleanName = clientName.replace(/^(PT\.?|CV\.?|UD\.?)\s+/i, '').trim();
-      clientInitials = cleanName
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((w) => w[0].toUpperCase())
-        .join('');
-    }
-
+    let nextNum = 1;
     try {
       const { data, error } = await supabase
         .from('documents')
@@ -806,23 +787,24 @@ export const useStore = create<StoreState>((set, get) => ({
 
       if (error) throw error;
 
-      let nextNum = 1;
       if (data && data.length > 0) {
-        const lastNo = data[0].nomor_internal;
-        const lastDigits = lastNo.split('/').pop();
-        nextNum = (parseInt(lastDigits || '0', 10) || 0) + 1;
+        const lastNo = String(data[0].nomor_internal || '');
+        const headSegment = lastNo.split('/')[0] || '';
+        const seqCandidate = headSegment.length >= 6 ? headSegment.slice(4) : lastNo.split('/').pop();
+        const parsed = parseInt(seqCandidate || '0', 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          nextNum = parsed + 1;
+        }
       }
-
-      const formatNum = String(nextNum).padStart(4, '0');
-      return clientInitials
-        ? `${prefix}/${clientInitials}/${romanMonth}/${formatNum}`
-        : `${prefix}/${romanMonth}/${formatNum}`;
     } catch (err) {
       console.error('Gagal mengambil nomor dokumen terakhir:', err);
-      return clientInitials
-        ? `${prefix}/${clientInitials}/${romanMonth}/0001`
-        : `${prefix}/${romanMonth}/0001`;
     }
+
+    return formatOfficialDocNumber({
+      date: today,
+      sequence: nextNum,
+      clientName: clientName || 'UMUM',
+    });
   },
 
   saveDocument: async (payload) => {
