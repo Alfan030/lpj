@@ -27,9 +27,11 @@ export default function PengaturanPage() {
   const updateCompanySettings = useStore((state) => state.updateCompanySettings);
 
   const [profileForm, setProfileForm] = useState(companySettings);
+  const [stampUrl, setStampUrl] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const ttdInputRef = useRef<HTMLInputElement>(null);
+  const stampInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -40,7 +42,52 @@ export default function PengaturanPage() {
 
   useEffect(() => {
     setProfileForm(companySettings);
-  }, [companySettings]);
+    const dbKop = (companySettings as any)?.letterhead_url;
+    const dbTtd = (companySettings as any)?.signature_url;
+    const dbStamp = (companySettings as any)?.stamp_url;
+    if (typeof dbKop === 'string' && dbKop.trim()) {
+      setKopUrl(dbKop.startsWith('data:') ? dbKop : `${dbKop.split('?')[0]}?t=${Date.now()}`);
+    }
+    if (typeof dbTtd === 'string' && dbTtd.trim()) {
+      setTtdUrl(dbTtd.startsWith('data:') ? dbTtd : `${dbTtd.split('?')[0]}?t=${Date.now()}`);
+    }
+    if (typeof dbStamp === 'string' && dbStamp.trim()) {
+      setStampUrl(dbStamp.startsWith('data:') ? dbStamp : `${dbStamp.split('?')[0]}?t=${Date.now()}`);
+    }
+  }, [companySettings, setKopUrl, setTtdUrl]);
+
+  const fileToDataUri = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+      reader.readAsDataURL(file);
+    });
+
+  const uploadBrandingImage = async (
+    file: File,
+    storageName: string
+  ): Promise<{ dbUrl: string; previewUrl: string }> => {
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from('arsip-pdf')
+        .upload(storageName, file, { upsert: true });
+      if (uploadError) throw uploadError;
+      const { data: publicData } = supabase.storage
+        .from('arsip-pdf')
+        .getPublicUrl(storageName);
+      if (publicData?.publicUrl) {
+        return {
+          dbUrl: publicData.publicUrl,
+          previewUrl: `${publicData.publicUrl}?t=${Date.now()}`,
+        };
+      }
+    } catch {
+      // Fallback ke data-URI agar tetap tersimpan permanen di kolom company_settings database
+    }
+    const dataUri = await fileToDataUri(file);
+    return { dbUrl: dataUri, previewUrl: dataUri };
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,19 +113,9 @@ export default function PengaturanPage() {
 
     setSaving(true);
     try {
-      const { error: uploadError } = await supabase.storage
-        .from('arsip-pdf')
-        .upload('kop_surat.jpg', file, { upsert: true });
-      if (uploadError) throw uploadError;
-
-      const { data: publicData } = supabase.storage
-        .from('arsip-pdf')
-        .getPublicUrl('kop_surat.jpg');
-      if (publicData) {
-        const nextKop = `${publicData.publicUrl}?t=${new Date().getTime()}`;
-        setKopUrl(nextKop);
-        await updateCompanySettings({ letterhead_url: publicData.publicUrl } as any);
-      }
+      const { dbUrl, previewUrl } = await uploadBrandingImage(file, 'kop_surat.jpg');
+      setKopUrl(previewUrl);
+      await updateCompanySettings({ letterhead_url: dbUrl } as any);
       toast.success('Kop surat perusahaan berhasil diperbarui.');
     } catch (err) {
       console.error(err);
@@ -118,19 +155,9 @@ export default function PengaturanPage() {
 
     setSaving(true);
     try {
-      const { error: uploadError } = await supabase.storage
-        .from('arsip-pdf')
-        .upload('ttd.jpg', file, { upsert: true });
-      if (uploadError) throw uploadError;
-
-      const { data: publicData } = supabase.storage
-        .from('arsip-pdf')
-        .getPublicUrl('ttd.jpg');
-      if (publicData) {
-        const nextTtd = `${publicData.publicUrl}?t=${new Date().getTime()}`;
-        setTtdUrl(nextTtd);
-        await updateCompanySettings({ signature_url: publicData.publicUrl } as any);
-      }
+      const { dbUrl, previewUrl } = await uploadBrandingImage(file, 'ttd.jpg');
+      setTtdUrl(previewUrl);
+      await updateCompanySettings({ signature_url: dbUrl } as any);
       toast.success('Gambar tanda tangan berhasil diperbarui.');
     } catch (err) {
       console.error(err);
@@ -154,6 +181,48 @@ export default function PengaturanPage() {
       toast.info('Gambar tanda tangan telah dihapus.');
     } catch {
       toast.error('Gagal menghapus tanda tangan.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStampChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('Ukuran gambar terlalu besar. Maksimal 2 MB.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { dbUrl, previewUrl } = await uploadBrandingImage(file, 'stempel.png');
+      setStampUrl(previewUrl);
+      await updateCompanySettings({ stamp_url: dbUrl } as any);
+      toast.success('Gambar stempel perusahaan berhasil diperbarui.');
+    } catch (err) {
+      console.error(err);
+      toast.error('Gagal mengunggah stempel ke server.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveStamp = async () => {
+    if (!confirm('Yakin ingin menghapus gambar stempel dari dokumen cetakan?')) return;
+
+    setSaving(true);
+    try {
+      await supabase.storage.from('arsip-pdf').remove(['stempel.png', 'stamp.png']);
+      setStampUrl('');
+      await updateCompanySettings({ stamp_url: '' } as any);
+      if (stampInputRef.current) {
+        stampInputRef.current.value = '';
+      }
+      toast.info('Gambar stempel telah dihapus.');
+    } catch {
+      toast.error('Gagal menghapus stempel.');
     } finally {
       setSaving(false);
     }
@@ -522,6 +591,83 @@ export default function PengaturanPage() {
             className="hidden"
             accept="image/png, image/jpeg, image/jpg"
             onChange={handleTtdChange}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg font-bold">Stempel Perusahaan</CardTitle>
+          <CardDescription>
+            Ditampilkan di atas tanda tangan direktur pada PDF dan Excel resmi. Disarankan PNG transparan maksimal 2 MB.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          {stampUrl ? (
+            <div className="space-y-4">
+              <div className="border border-border rounded-xl p-4 bg-white flex justify-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={stampUrl}
+                  alt="Pratinjau Stempel Perusahaan"
+                  width={120}
+                  height={120}
+                  className="max-h-24 w-auto object-contain"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => stampInputRef.current?.click()}
+                  disabled={saving}
+                >
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Upload className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Ganti Stempel
+                </Button>
+                <Button type="button" variant="destructive" onClick={handleRemoveStamp} disabled={saving}>
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Hapus Stempel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="w-full border-2 border-dashed border-border rounded-xl p-8 flex flex-col items-center justify-center text-center hover:border-primary hover:bg-muted/50 transition-colors focus-visible:ring-2 focus-visible:ring-ring outline-none"
+              onClick={() => stampInputRef.current?.click()}
+              disabled={saving}
+            >
+              <div className="w-11 h-11 rounded-lg bg-accent text-accent-foreground flex items-center justify-center mb-3">
+                <ImageIcon className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <span className="font-semibold text-base text-foreground mb-1">
+                Pilih gambar stempel untuk diunggah
+              </span>
+              <span className="text-xs text-muted-foreground max-w-sm">
+                Format PNG transparan atau JPG berlatar putih (maksimal 2 MB).
+              </span>
+            </button>
+          )}
+
+          <label htmlFor="stamp-file-input" className="sr-only">
+            Unggah berkas gambar stempel perusahaan
+          </label>
+          <input
+            id="stamp-file-input"
+            type="file"
+            ref={stampInputRef}
+            className="hidden"
+            accept="image/png, image/jpeg, image/jpg"
+            onChange={handleStampChange}
           />
         </CardContent>
       </Card>

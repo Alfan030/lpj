@@ -69,7 +69,7 @@ export async function GET(
     }
 
     const officialPayload = await toOfficialDocPayload(payload);
-    const excelBytes = generateOfficialExcelBytes(officialPayload);
+    const excelBytes = await generateOfficialExcelBytes(officialPayload);
     const filename = buildExcelFilename(payload.docNumber);
 
     return new Response(excelBytes as unknown as BodyInit, {
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
     }
 
     const officialPayload = await toOfficialDocPayload(payload);
-    const excelBytes = generateOfficialExcelBytes(officialPayload);
+    const excelBytes = await generateOfficialExcelBytes(officialPayload);
     const filename = buildExcelFilename(payload.docNumber);
 
     return new Response(excelBytes as unknown as BodyInit, {

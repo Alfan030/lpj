@@ -380,7 +380,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           // 2. Kirim file Excel (.xlsx) resmi (try/catch terpisah agar tidak saling memblokir)
           try {
             const { generateOfficialExcelBytes } = await import('@/lib/unifiedExcelGenerator');
-            const excelBytes = generateOfficialExcelBytes(officialPayload);
+            const excelBytes = await generateOfficialExcelBytes(officialPayload);
             await sendApprovedExcel(
               chatId,
               excelBytes,

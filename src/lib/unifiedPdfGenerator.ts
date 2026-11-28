@@ -166,10 +166,20 @@ function drawKopSurat(
   compactLeft = false
 ) {
   const topY = A4_H - 36;
-  const xText = logo ? M + 58 : M;
+  let drawW = 48;
+  let drawH = 48;
   if (logo) {
-    page.drawImage(logo, { x: M, y: topY - 46, width: 48, height: 48 });
+    const ratio = logo.width / Math.max(1, logo.height);
+    if (ratio > 1.2) {
+      drawW = Math.min(82, Math.round(48 * ratio));
+      drawH = Math.round(drawW / ratio);
+    } else {
+      drawH = 48;
+      drawW = Math.min(64, Math.round(48 * ratio));
+    }
+    page.drawImage(logo, { x: M, y: topY - drawH + 2, width: drawW, height: drawH });
   }
+  const xText = logo ? M + drawW + 10 : M;
   const name = sanitizeWinAnsi(co.companyName || 'PT. LONTAR PRATAMA JAYA').toUpperCase();
   const addr = sanitizeWinAnsi(co.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya');
   const phone = sanitizeWinAnsi(co.phone || 'Telp. 085101423118 - 081333236454');
@@ -640,8 +650,12 @@ export async function resolveCompanyBrandingAssets(
     // Abaikan bila bucket belum dapat diakses
   }
 
-  // Emblem 48x48 di kiri Kop Surat memakai logo resmi agar tidak gepeng oleh banner lebar lama
-  const letterheadUrl = overrides?.letterheadUrl || '/logo-lontar.png';
+  // Gunakan letterhead_url terbaru dari company_settings (atau storage), fallback ke logo resmi
+  const letterheadUrl =
+    overrides?.letterheadUrl ||
+    dbSettings?.letterhead_url ||
+    storageKopUrl ||
+    '/logo-lontar.png';
   const signatureUrl = overrides?.signatureUrl || dbSettings?.signature_url || storageTtdUrl || '';
   const stampUrl = overrides?.stampUrl || dbSettings?.stamp_url || storageStampUrl || '';
 
