@@ -23,6 +23,9 @@ import {
 import { AI_MODELS, DEFAULT_AI_MODEL, aiModelLabel, isValidAiModel } from '@/lib/aiModels';
 import { normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 import { toSmartTitleCase, toUpperCode } from '@/lib/textFormat';
+import { getAdminClient } from '@/lib/supabase-admin';
+import { lookupClientByName } from '@/lib/clientLookup';
+import { terbilangRupiah } from '@/lib/terbilang';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -617,7 +620,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             .map(([description, qtyStr, priceStr]) => ({
               description: toSmartTitleCase(description),
               qty: Math.max(1, Number(qtyStr) || 1),
-              unit: 'Pcs',
+              unit: 'PCS',
               unitPrice: Math.max(0, Number((priceStr || '0').replace(/[^\d]/g, '')) || 0),
             }));
 
@@ -671,6 +674,10 @@ interface DraftInput {
   calc: ReturnType<typeof calculateInvoice>;
   extraLines?: string[];
   requestOrigin?: string;
+  existingDraftId?: string;
+  existingDocNumber?: string;
+  existingDocDate?: string;
+  existingClientNpwp?: string;
 }
 
 async function buildPreviewImageWithFallback(
@@ -716,40 +723,124 @@ async function buildPreviewImageWithFallback(
  * sehingga tombol Approve selalu sampai ke pengguna tanpa ketergantungan langsung pada sharp.
  */
 async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUser, input: DraftInput) {
-  const draft = await db.createDraftDocument({
-    docType: input.docType,
-    clientName: input.clientName,
-    clientAddress: input.clientAddress,
-    poNumber: input.poNumber,
-    poDate: input.poDate,
-    items: input.items,
-    ...input.calc,
-    createdBy: user.id,
-    sourceChannel: 'telegram',
-    approvalStatus: 'draft_telegram',
-  });
+  const normalizedItems = input.items.map((it) => ({
+    ...it,
+    description: toSmartTitleCase(it.description || ''),
+    unit: (it.unit || 'PCS').trim().toUpperCase() || 'PCS',
+    notes: it.notes ? toSmartTitleCase(it.notes) : undefined,
+  }));
+
+  let draftId = input.existingDraftId || '';
+  let docNumber = input.existingDocNumber || '';
+  let doc: RenderDocPayload;
+
+  if (draftId && docNumber) {
+    const company = await db.getCompanySettings();
+    const isSj = input.docType === 'surat_jalan';
+    const resolvedClientName = toSmartTitleCase(input.clientName || '');
+    let clientAddress = input.clientAddress && input.clientAddress !== '-' ? toSmartTitleCase(input.clientAddress) : '-';
+    let clientNpwp = input.existingClientNpwp || '';
+    let clientId: number | null = null;
+    try {
+      const matched = await lookupClientByName(resolvedClientName);
+      if (matched) {
+        clientId = matched.id;
+        if (matched.address && matched.address !== '-') clientAddress = matched.address;
+        if (matched.npwp) clientNpwp = matched.npwp;
+      }
+    } catch {
+      // Abaikan jika gagal lookup klien
+    }
+
+    const poNumber = input.poNumber ? toUpperCode(input.poNumber) : undefined;
+    const poDate = input.poDate || undefined;
+    const itemsWithMeta = normalizedItems.map((it, idx) =>
+      idx === 0
+        ? { ...it, _poNumber: poNumber, _poDate: poDate, _clientAddress: clientAddress }
+        : it
+    );
+
+    doc = {
+      docType: input.docType,
+      docNumber,
+      docDate: input.existingDocDate || new Date().toISOString().split('T')[0],
+      companyName: company.companyName,
+      companyAddress: company.address,
+      clientName: resolvedClientName,
+      clientAddress,
+      clientNpwp,
+      poNumber,
+      poDate,
+      items: itemsWithMeta,
+      subtotal: isSj ? 0 : input.calc.subtotal,
+      salesDiscount: isSj ? 0 : input.calc.salesDiscount,
+      dppNilaiLain: isSj ? 0 : input.calc.dppNilaiLain,
+      ppnAmount: isSj ? 0 : input.calc.ppnAmount,
+      grandTotal: isSj ? 0 : input.calc.grandTotal,
+      terbilang: isSj ? 'Nol Rupiah' : input.calc.terbilang || terbilangRupiah(input.calc.grandTotal),
+    };
+
+    try {
+      const admin = getAdminClient();
+      if (admin) {
+        await admin
+          .from('transaction_documents')
+          .update({
+            client_id: clientId,
+            client_name: resolvedClientName,
+            client_npwp: clientNpwp || null,
+            items: itemsWithMeta,
+            subtotal: doc.subtotal,
+            sales_discount: doc.salesDiscount,
+            dpp_nilai_lain: doc.dppNilaiLain,
+            ppn_amount: doc.ppnAmount,
+            grand_total: doc.grandTotal,
+          })
+          .eq('id', draftId);
+      }
+    } catch {
+      // Tetap lanjutkan dengan state sesi terbaru
+    }
+  } else {
+    const draft = await db.createDraftDocument({
+      docType: input.docType,
+      clientName: input.clientName,
+      clientAddress: input.clientAddress,
+      poNumber: input.poNumber,
+      poDate: input.poDate,
+      items: normalizedItems,
+      ...input.calc,
+      createdBy: user.id,
+      sourceChannel: 'telegram',
+      approvalStatus: 'draft_telegram',
+    });
+    draftId = draft.id;
+    docNumber = draft.docNumber;
+    doc = draft.renderPayload;
+  }
 
   await db.upsertSession(chatId, user.id, `create_${input.docType}`, 'await_approval', {
     docType: input.docType,
-    clientName: input.clientName,
-    draftId: draft.id,
-    renderPayload: draft.renderPayload,
+    clientName: doc.clientName,
+    draftId,
+    activeDraftId: draftId,
+    currentDraft: doc,
+    renderPayload: doc,
   });
 
-  const doc = draft.renderPayload;
   const isSj = input.docType === 'surat_jalan';
   const buttons: InlineButton[][] = [
-    [{ text: '✅ Approve, Simpan & Kirim PDF + Excel', callback_data: `approve:${draft.id}` }],
+    [{ text: '✅ Approve, Simpan & Kirim PDF + Excel', callback_data: `approve:${draftId}` }],
     [{ text: '🗑️ Batalkan Draft', callback_data: 'cancel' }],
   ];
   const extra = (input.extraLines || []).filter(Boolean).map(esc);
 
   const caption =
-    `🖼️ <b>Preview Dokumen (Draft)</b>\nNo: <code>${esc(draft.docNumber)}</code>\nKlien: ${esc(doc.clientName)}` +
+    `🖼️ <b>Preview Dokumen (Draft)</b>\nNo: <code>${esc(docNumber)}</code>\nKlien: ${esc(doc.clientName)}` +
     (doc.clientAddress && doc.clientAddress !== '-' ? `\nAlamat: ${esc(doc.clientAddress)}` : '') +
     (doc.poNumber ? `\nPO: <code>${esc(doc.poNumber)}</code>` : '') +
     (isSj ? '' : `\nTotal: <b>${fmtRp(doc.grandTotal)}</b>`) +
-    `\n\n<i>Dokumen masuk ke Web dan dikirim dalam PDF + Excel setelah Anda menekan Approve.</i>`;
+    `\n\n<i>Ketik/kirim suara jika ingin merevisi item, satuan, harga, atau PO, lalu tekan Approve bila sudah sesuai.</i>`;
 
   let photoSent = false;
   try {
@@ -757,7 +848,7 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
     photoSent = await sendPreviewImage(
       chatId,
       preview.bytes,
-      `PREVIEW_${draft.docNumber.replace(/\//g, '-')}.${preview.ext}`,
+      `PREVIEW_${docNumber.replace(/\//g, '-')}.${preview.ext}`,
       preview.mime,
       caption,
       buttons
@@ -784,7 +875,7 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
 
   await sendMessage(
     chatId,
-    `📄 <b>Ringkasan Dokumen (Draft)</b>\n<i>Gambar preview tidak dapat ditampilkan, berikut ringkasan teksnya.</i>\n\nNo: <code>${esc(draft.docNumber)}</code>\nKlien: ${esc(input.clientName)}\n\n${itemLines.join('\n')}${totals}${extra.length ? `\n\n${extra.join('\n')}` : ''}\n\n<i>Dokumen masuk ke Web dan dibuatkan PDF setelah Anda menekan Approve.</i>`,
+    `📄 <b>Ringkasan Dokumen (Draft)</b>\n<i>Gambar preview tidak dapat ditampilkan, berikut ringkasan teksnya.</i>\n\nNo: <code>${esc(docNumber)}</code>\nKlien: ${esc(doc.clientName)}\n\n${itemLines.join('\n')}${totals}${extra.length ? `\n\n${extra.join('\n')}` : ''}\n\n<i>Ketik/kirim suara jika ingin merevisi item, satuan, harga, atau PO, lalu tekan Approve bila sudah sesuai.</i>`,
     buttons
   );
 }
@@ -810,10 +901,38 @@ async function handleAiMessage(
 ) {
   const model = (await db.getAiModel()) || DEFAULT_AI_MODEL;
   const history = getValidHistory(session);
+  const activeDraftId = (session?.draft_payload?.activeDraftId || session?.draft_payload?.draftId) as
+    | string
+    | undefined;
+  const currentDraft = (session?.draft_payload?.currentDraft || session?.draft_payload?.renderPayload) as
+    | RenderDocPayload
+    | undefined;
 
   let parsed;
   try {
-    parsed = await parseUserIntent(text, { model, history, audio });
+    parsed = await parseUserIntent(text, {
+      model,
+      history,
+      audio,
+      activeDraft:
+        activeDraftId && currentDraft
+          ? {
+              docType: currentDraft.docType,
+              docNumber: currentDraft.docNumber,
+              clientName: currentDraft.clientName,
+              poNumber: currentDraft.poNumber,
+              poDate: currentDraft.poDate,
+              salesDiscount: currentDraft.salesDiscount,
+              includePpn: currentDraft.ppnAmount > 0,
+              items: currentDraft.items.map((it) => ({
+                description: it.description,
+                qty: it.qty,
+                unit: (it.unit || 'PCS').toUpperCase(),
+                unitPrice: it.unitPrice,
+              })),
+            }
+          : null,
+    });
   } catch (err) {
     if (err instanceof AiNotConfiguredError) {
       await sendMessage(
@@ -845,7 +964,25 @@ async function handleAiMessage(
       { role: 'user' as const, text: effectiveUserText, timestamp: now },
       { role: 'assistant' as const, text: String(data.replyMessage || ''), timestamp: now },
     ].slice(-4);
-    await db.upsertSession(chatId, user.id, 'idle', 'start', { chatHistory: nextHistory });
+    await db.upsertSession(
+      chatId,
+      user.id,
+      activeDraftId && currentDraft ? `create_${currentDraft.docType}` : 'idle',
+      activeDraftId && currentDraft ? 'await_approval' : 'start',
+      {
+        ...(activeDraftId && currentDraft
+          ? {
+              docType: currentDraft.docType,
+              clientName: currentDraft.clientName,
+              draftId: activeDraftId,
+              activeDraftId,
+              currentDraft,
+              renderPayload: currentDraft,
+            }
+          : {}),
+        chatHistory: nextHistory,
+      }
+    );
     await sendMessage(chatId, `💬 ${esc(data.replyMessage)}`);
     return;
   }
@@ -856,6 +993,58 @@ async function handleAiMessage(
   }
 
   switch (intent) {
+    case 'update_draft': {
+      if (!activeDraftId || !currentDraft) {
+        await sendMessage(chatId, '⚠️ Tidak ada draft aktif untuk direvisi. Silakan buat dokumen baru.');
+        return;
+      }
+      const company = await db.getCompanySettings();
+      const docType: DocType = currentDraft.docType;
+      const mergedItems = (
+        Array.isArray(data.items) && data.items.length > 0 ? data.items : currentDraft.items
+      ).map((i: any) => ({
+        description: i.description,
+        qty: Number(i.qty) || 1,
+        unit: String(i.unit || 'PCS').trim().toUpperCase() || 'PCS',
+        unitPrice: docType === 'surat_jalan' ? 0 : Number(i.unitPrice) || 0,
+        notes: data.notes || i.notes || '',
+      }));
+
+      const calc = calculateInvoice({
+        items: mergedItems,
+        isPkp: company.isPkp,
+        ppnMode:
+          data.includePpn === false
+            ? 0
+            : data.includePpn === true
+            ? 11
+            : currentDraft.ppnAmount > 0
+            ? 11
+            : 0,
+        salesDiscount: data.salesDiscount != null ? data.salesDiscount : currentDraft.salesDiscount,
+      });
+
+      const extraLines: string[] = ['✏️ Draft diperbarui.'];
+      for (const w of calc.warnings) extraLines.push(w);
+
+      await sendDraftPreview(db, chatId, user, {
+        docType,
+        clientName: data.clientName || currentDraft.clientName,
+        clientAddress: data.clientName ? undefined : currentDraft.clientAddress,
+        poNumber: data.poNumber || currentDraft.poNumber,
+        poDate: data.poDate || currentDraft.poDate,
+        items: mergedItems,
+        calc,
+        extraLines,
+        requestOrigin,
+        existingDraftId: activeDraftId,
+        existingDocNumber: currentDraft.docNumber,
+        existingDocDate: currentDraft.docDate,
+        existingClientNpwp: currentDraft.clientNpwp,
+      });
+      return;
+    }
+
     case 'create_invoice':
     case 'create_penawaran':
     case 'create_surat_jalan': {
@@ -877,10 +1066,12 @@ async function handleAiMessage(
       await sendDraftPreview(db, chatId, user, {
         docType,
         clientName: data.clientName,
+        poNumber: data.poNumber,
+        poDate: data.poDate,
         items: data.items.map((i: any) => ({
           description: i.description,
           qty: i.qty,
-          unit: i.unit || 'Pcs',
+          unit: String(i.unit || 'PCS').trim().toUpperCase() || 'PCS',
           unitPrice: i.unitPrice,
           notes: data.notes || '',
         })),

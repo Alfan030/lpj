@@ -135,34 +135,31 @@ async function buildSuratJalanSheet(
 
   ws.columns = [
     { width: 7 },
-    { width: 10 },
-    { width: 12 },
-    { width: 58 },
+    { width: 9 },
+    { width: 28 },
+    { width: 48 },
   ];
 
   if (logoImg) {
     const id = wb.addImage({ base64: logoImg.base64, extension: logoImg.extension });
     ws.addImage(id, {
-      tl: { col: 0.1, row: 0.15 },
+      tl: { col: 0.15, row: 0.15 },
       ext: { width: 52, height: 52 },
     });
   }
 
-  ws.mergeCells('B1:C1');
-  ws.getCell('B1').value = compName;
-  ws.getCell('B1').font = { name: 'Calibri', size: 13, bold: true, color: { argb: NAVY_ARGB } };
+  ws.getCell('C1').value = compName;
+  ws.getCell('C1').font = { name: 'Calibri', size: 12, bold: true, color: { argb: NAVY_ARGB } };
 
-  ws.mergeCells('B2:C2');
-  ws.getCell('B2').value = compAddr;
-  ws.getCell('B2').font = { name: 'Calibri', size: 9, color: { argb: NAVY_ARGB } };
+  ws.getCell('C2').value = compAddr;
+  ws.getCell('C2').font = { name: 'Calibri', size: 8.5, color: { argb: NAVY_ARGB } };
+  ws.getCell('C2').alignment = { wrapText: true, vertical: 'top' };
 
-  ws.mergeCells('B3:C3');
-  ws.getCell('B3').value = compPhone.startsWith('Telp') ? compPhone : `Telp. ${compPhone}`;
-  ws.getCell('B3').font = { name: 'Calibri', size: 9, color: { argb: NAVY_ARGB } };
+  ws.getCell('C3').value = compPhone.startsWith('Telp') ? compPhone : `Telp. ${compPhone}`;
+  ws.getCell('C3').font = { name: 'Calibri', size: 8.5, color: { argb: NAVY_ARGB } };
 
-  ws.mergeCells('B4:C4');
-  ws.getCell('B4').value = compEmail.startsWith('E-mail') ? compEmail : `E-mail : ${compEmail}`;
-  ws.getCell('B4').font = { name: 'Calibri', size: 9, color: { argb: NAVY_ARGB } };
+  ws.getCell('C4').value = compEmail.startsWith('E-mail') ? compEmail : `E-mail : ${compEmail}`;
+  ws.getCell('C4').font = { name: 'Calibri', size: 8.5, color: { argb: NAVY_ARGB } };
 
   ws.getCell('D1').value = 'SURAT JALAN';
   ws.getCell('D1').font = { name: 'Calibri', size: 13, bold: true, underline: true, color: { argb: INK_ARGB } };
@@ -191,9 +188,14 @@ async function buildSuratJalanSheet(
   ws.getCell('D6').font = { name: 'Calibri', size: 9.5, color: { argb: INK_ARGB } };
   ws.getCell('D6').alignment = { horizontal: 'right' };
 
+  const sjClientAddr = d.clientAddress || '-';
   ws.mergeCells('A7:C7');
-  ws.getCell('A7').value = d.clientAddress || '-';
+  ws.getCell('A7').value = sjClientAddr;
   ws.getCell('A7').font = { name: 'Calibri', size: 9.5, color: { argb: INK_ARGB } };
+  ws.getCell('A7').alignment = { wrapText: true, vertical: 'top' };
+  if (sjClientAddr.length > 40) {
+    ws.getRow(7).height = Math.max(28, Math.ceil(sjClientAddr.length / 40) * 14);
+  }
   applyRangeBorder(ws, 7, 1, 7, 3, { bottom: THIN_BORDER });
   ws.getCell('D7').value = `Tanggal : ${d.poDateText || '-'}`;
   ws.getCell('D7').font = { name: 'Calibri', size: 9.5, color: { argb: INK_ARGB } };
@@ -238,7 +240,7 @@ async function buildSuratJalanSheet(
     if (it) {
       cNo.value = i + 1;
       cQty.value = it.qty;
-      cUnit.value = toSmartTitleCase(it.unit || 'Pcs');
+      cUnit.value = String(it.unit || 'PCS').trim().toUpperCase();
       cDesc.value = toSmartTitleCase(it.description);
     }
 
@@ -327,36 +329,36 @@ async function buildInvoiceOrPenawaranSheet(
     { width: 20 },
   ];
 
-  // Kop Surat (Baris 1-4) + Logo
+  // Kop Surat (Logo di A1:B4, Teks Kop di C1:F4 agar tidak bertabrakan)
   if (logoImg) {
     const id = wb.addImage({ base64: logoImg.base64, extension: logoImg.extension });
     ws.addImage(id, {
-      tl: { col: 0.1, row: 0.15 },
+      tl: { col: 0.15, row: 0.15 },
       ext: { width: 58, height: 58 },
     });
   }
 
-  ws.mergeCells('B1:F1');
-  ws.getCell('B1').value = compName;
-  ws.getCell('B1').font = { name: 'Calibri', size: 15, bold: true, color: { argb: NAVY_ARGB } };
+  ws.mergeCells('C1:F1');
+  ws.getCell('C1').value = compName;
+  ws.getCell('C1').font = { name: 'Calibri', size: 15, bold: true, color: { argb: NAVY_ARGB } };
 
-  ws.mergeCells('B2:F2');
-  ws.getCell('B2').value = compAddr;
-  ws.getCell('B2').font = { name: 'Calibri', size: 9.5, color: { argb: NAVY_ARGB } };
+  ws.mergeCells('C2:F2');
+  ws.getCell('C2').value = compAddr;
+  ws.getCell('C2').font = { name: 'Calibri', size: 9.5, color: { argb: NAVY_ARGB } };
 
-  ws.mergeCells('B3:F3');
-  ws.getCell('B3').value = compPhone.startsWith('Telp') ? compPhone : `Telp. ${compPhone}`;
-  ws.getCell('B3').font = { name: 'Calibri', size: 9.5, color: { argb: NAVY_ARGB } };
+  ws.mergeCells('C3:F3');
+  ws.getCell('C3').value = compPhone.startsWith('Telp') ? compPhone : `Telp. ${compPhone}`;
+  ws.getCell('C3').font = { name: 'Calibri', size: 9.5, color: { argb: NAVY_ARGB } };
 
-  ws.mergeCells('B4:F4');
-  ws.getCell('B4').value = compEmail.startsWith('E-mail') ? compEmail : `E-mail : ${compEmail}`;
-  ws.getCell('B4').font = { name: 'Calibri', size: 9.5, color: { argb: NAVY_ARGB } };
+  ws.mergeCells('C4:F4');
+  ws.getCell('C4').value = compEmail.startsWith('E-mail') ? compEmail : `E-mail : ${compEmail}`;
+  ws.getCell('C4').font = { name: 'Calibri', size: 9.5, color: { argb: NAVY_ARGB } };
   applyRangeBorder(ws, 4, 1, 4, 6, { bottom: MEDIUM_BORDER });
 
   ws.getRow(5).height = 8;
 
-  // Baris 6: Nomor & Tanggal
-  ws.mergeCells('A6:C6');
+  // Baris 6: Nomor & Tanggal (merge A6:D6 agar nomor surat tidak terpotong)
+  ws.mergeCells('A6:D6');
   ws.getCell('A6').value = isSp ? d.docNumber : `No : ${d.docNumber}`;
   ws.getCell('A6').font = { name: 'Calibri', size: 9.5, color: { argb: INK_ARGB } };
 
@@ -373,18 +375,23 @@ async function buildInvoiceOrPenawaranSheet(
   ws.getCell('A7').alignment = { horizontal: 'center', vertical: 'middle' };
 
   // Baris 8-10: Quote To & Purchase Order
-  ws.mergeCells('A8:C8');
+  ws.mergeCells('A8:D8');
   ws.getCell('A8').value = 'Quote To :';
   ws.getCell('A8').font = { name: 'Calibri', size: 9.5, color: { argb: INK_ARGB } };
 
-  ws.mergeCells('A9:C9');
+  ws.mergeCells('A9:D9');
   ws.getCell('A9').value = toSmartTitleCase(d.clientName).toUpperCase();
   ws.getCell('A9').font = { name: 'Calibri', size: 10, bold: true, color: { argb: INK_ARGB } };
 
-  ws.mergeCells('A10:C10');
-  ws.getCell('A10').value = d.clientAddress || '-';
+  const invClientAddr = d.clientAddress || '-';
+  ws.mergeCells('A10:D10');
+  ws.getCell('A10').value = invClientAddr;
   ws.getCell('A10').font = { name: 'Calibri', size: 9.5, color: { argb: INK_ARGB } };
-  applyRangeBorder(ws, 10, 1, 10, 3, { bottom: THIN_BORDER });
+  ws.getCell('A10').alignment = { wrapText: true, vertical: 'top' };
+  if (invClientAddr.length > 40) {
+    ws.getRow(10).height = Math.max(28, Math.ceil(invClientAddr.length / 46) * 14);
+  }
+  applyRangeBorder(ws, 10, 1, 10, 4, { bottom: THIN_BORDER });
 
   if (!isSp) {
     ws.mergeCells('E8:F8');
@@ -479,7 +486,7 @@ async function buildInvoiceOrPenawaranSheet(
       cQty.value = it.qty;
       cQty.alignment = { horizontal: 'right', vertical: 'middle' };
 
-      cUnit.value = toSmartTitleCase(it.unit || 'Pcs');
+      cUnit.value = String(it.unit || 'PCS').trim().toUpperCase();
       cUnit.alignment = { horizontal: 'center', vertical: 'middle' };
 
       cDesc.value = toSmartTitleCase(it.description);

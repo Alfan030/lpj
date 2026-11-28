@@ -12,6 +12,7 @@ export type AiIntent =
   | 'create_invoice'
   | 'create_surat_jalan'
   | 'create_penawaran'
+  | 'update_draft'
   | 'record_payment'
   | 'record_cash_tx'
   | 'create_fixed_asset'
@@ -45,6 +46,7 @@ const INTENTS: AiIntent[] = [
   'create_invoice',
   'create_surat_jalan',
   'create_penawaran',
+  'update_draft',
   'record_payment',
   'record_cash_tx',
   'create_fixed_asset',
@@ -86,9 +88,10 @@ Semua nominal dalam Rupiah sebagai angka bulat tanpa pemisah (contoh "1,5 juta" 
 Tanggal berformat YYYY-MM-DD. Jika pengguna menyebut "hari ini" atau tidak menyebut tanggal, kosongkan field tanggal.
 
 Intent yang tersedia:
-- create_invoice: {clientName, items:[{description, qty, unitPrice}], salesDiscount?, includePpn?, notes?}
-- create_surat_jalan: {clientName, items:[{description, qty, unit?}], deliveryAddress?, deliveryDate?, notes?}
-- create_penawaran: {clientName, items:[{description, qty, unitPrice}], validDays?, includePpn?, notes?}
+- create_invoice: {clientName, items:[{description, qty, unit?, unitPrice}], poNumber?, poDate?, salesDiscount?, includePpn?, notes?}
+- create_surat_jalan: {clientName, items:[{description, qty, unit?}], poNumber?, poDate?, deliveryAddress?, deliveryDate?, notes?}
+- create_penawaran: {clientName, items:[{description, qty, unit?, unitPrice}], validDays?, includePpn?, notes?}
+- update_draft: {clientName?, items?:[{description, qty, unit?, unitPrice}], poNumber?, poDate?, salesDiscount?, includePpn?, notes?}  (dipakai HANYA bila ada DRAFT DOKUMEN AKTIF yang belum di-approve dan pengguna ingin menambah item, menghapus/mengubah item, mengubah satuan/qty/harga/diskon, mengubah klien, atau menambahkan No. PO & Tanggal PO; kembalikan daftar "items" LENGKAP hasil penggabungan draft aktif + revisi terbaru)
 - record_payment: {docNumber?, clientName?, amountPaid, paymentDate?, paymentMethod?, pph23Withheld?, bupotNumber?}  (pelunasan invoice)
 - record_cash_tx: {txType:"income"|"expense", amount, categoryAccountCode?, description, txDate?, fiscalTag?:"promosi"|"entertainment"|"natura"|"sanksi"|null}  (kas & bank)
 - create_fixed_asset: {assetName, acquisitionDate, acquisitionCost, commercialLifeYears, fiscalGroup:"kelompok_1"|"kelompok_2"|"kelompok_3"|"kelompok_4"|"bangunan_permanen"|"bangunan_non_permanen"}
@@ -100,6 +103,8 @@ Intent yang tersedia:
 - clarify: {replyMessage}  (dipakai bila data WAJIB belum disebut, atau pesan di luar fungsi ERP; tanyakan kekurangannya singkat dalam Bahasa Indonesia)
 
 Aturan:
+- WAJIB ekstrak field "unit" untuk setiap item pada create_invoice, create_surat_jalan, create_penawaran, dan update_draft sesuai ucapan/ketikan pengguna (misal "Paket", "Ctn", "Rim", "Dus", "Box", "Rol", "Set", "Unit", "Kg"). Isi "Pcs" HANYA jika pengguna sama sekali tidak menyebut satuan.
+- Jika ada DRAFT DOKUMEN AKTIF di konteks dan pengguna mengirim revisi/tambahan (misal "tambah 2 box tinta @100rb", "ganti satuan jadi paket", "tambah no PO PO-001"), WAJIB gunakan intent "update_draft" dan kembalikan items LENGKAP hasil penggabungan draft sebelumnya + revisi terbaru.
 - Perhatikan RIWAYAT PERCAKAPAN yang dikirim sebelum pesan terbaru. Jika kamu sebelumnya bertanya data yang kurang (misal nama klien) lalu pengguna menjawab singkat (misal "PT Maju Jaya Abadi"), anggap itu jawaban atas pertanyaan tersebut: gabungkan dengan data di pesan-pesan sebelumnya (klien, item, harga) dan keluarkan intent LENGKAP yang sedang dibahas. Jangan menebak intent lain seperti create_product.
 - Untuk create_user, role dikosongkan bila pengguna tidak menyebutnya.
 - Jangan mengarang data wajib. Jika nama klien, barang, harga, nominal, atau nomor dokumen yang diperlukan tidak disebut, pakai clarify.
@@ -141,7 +146,7 @@ function cleanItems(raw: unknown, withPrice: boolean) {
       description: toSmartTitleCase(toStr(it?.description ?? it?.name)),
       qty: toQty(it?.qty),
       unitPrice: withPrice ? toMoney(it?.unitPrice ?? it?.price) : 0,
-      unit: toSmartTitleCase(toStr(it?.unit)) || 'Pcs',
+      unit: (toStr(it?.unit) || 'PCS').toUpperCase(),
     }))
     .filter((it) => it.description.length > 0);
 }
@@ -168,10 +173,27 @@ export function sanitizeIntent(
         data: {
           clientName,
           items,
+          poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,
+          poDate: toDate(d.poDate),
           salesDiscount: toMoney(d.salesDiscount),
           includePpn: typeof d.includePpn === 'boolean' ? d.includePpn : undefined,
           validDays: Number(d.validDays) > 0 ? Math.round(Number(d.validDays)) : undefined,
           notes: toSmartTitleCase(toStr(d.notes)),
+        },
+      };
+    }
+    case 'update_draft': {
+      const items = Array.isArray(d.items) ? cleanItems(d.items, true) : undefined;
+      return {
+        intent: 'update_draft',
+        data: {
+          clientName: d.clientName ? toSmartTitleCase(toStr(d.clientName)) : undefined,
+          items: items && items.length > 0 ? items : undefined,
+          poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,
+          poDate: toDate(d.poDate),
+          salesDiscount: d.salesDiscount != null ? toMoney(d.salesDiscount) : undefined,
+          includePpn: typeof d.includePpn === 'boolean' ? d.includePpn : undefined,
+          notes: d.notes ? toSmartTitleCase(toStr(d.notes)) : undefined,
         },
       };
     }
@@ -185,6 +207,8 @@ export function sanitizeIntent(
         data: {
           clientName,
           items,
+          poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,
+          poDate: toDate(d.poDate),
           deliveryAddress: toSmartTitleCase(toStr(d.deliveryAddress)),
           deliveryDate: toDate(d.deliveryDate),
           notes: toSmartTitleCase(toStr(d.notes)),
@@ -325,7 +349,8 @@ async function callGemini(
   userText: string,
   today: string,
   history: ChatTurn[],
-  audio?: AudioInput
+  audio?: AudioInput,
+  activeDraft?: Record<string, unknown> | null
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
@@ -344,6 +369,10 @@ async function callGemini(
       'Transkripsikan pesan suara ini ke field "transcript", lalu ekstrak intent & data JSON LontarERP yang sesuai.',
   });
 
+  const draftContext = activeDraft
+    ? `\n\nDRAFT DOKUMEN AKTIF SAAT INI (belum di-approve):\n${JSON.stringify(activeDraft)}`
+    : '';
+
   const contents = [
     ...history.map((h) => ({
       role: h.role === 'assistant' ? 'model' : 'user',
@@ -358,7 +387,7 @@ async function callGemini(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\nTanggal hari ini: ${today}.` }] },
+          systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\nTanggal hari ini: ${today}.${draftContext}` }] },
           contents,
           generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
         }),
@@ -390,7 +419,13 @@ function parseJsonLoose(text: string): any {
  */
 export async function parseUserIntent(
   text: string,
-  options: { model?: string | null; today?: string; history?: ChatTurn[]; audio?: AudioInput } = {}
+  options: {
+    model?: string | null;
+    today?: string;
+    history?: ChatTurn[];
+    audio?: AudioInput;
+    activeDraft?: Record<string, unknown> | null;
+  } = {}
 ): Promise<ParsedIntent> {
   const keys = getGeminiApiKeys();
   if (keys.length === 0) throw new AiNotConfiguredError();
@@ -405,7 +440,15 @@ export async function parseUserIntent(
   for (const model of models) {
     for (let i = 0; i < keys.length; i++) {
       try {
-        const raw = await callGemini(model, keys[i], text, today, history, options.audio);
+        const raw = await callGemini(
+          model,
+          keys[i],
+          text,
+          today,
+          history,
+          options.audio,
+          options.activeDraft
+        );
         const parsed = parseJsonLoose(raw);
         const clean = sanitizeIntent(parsed?.intent, parsed?.data);
         const transcript =

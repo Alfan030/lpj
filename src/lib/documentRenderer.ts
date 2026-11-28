@@ -253,7 +253,7 @@ export function createDocumentImageResponse(
                 },
               },
               React.createElement('div', { style: { width: 44, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? String(idx + 1) : ''),
-              React.createElement('div', { style: { width: 108, paddingLeft: 8, borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? `${it.qty} ${toSmartTitleCase(it.unit || 'Pcs')}` : ''),
+              React.createElement('div', { style: { width: 108, paddingLeft: 8, borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, it ? `${it.qty} ${String(it.unit || 'PCS').trim().toUpperCase()}` : ''),
               React.createElement('div', { style: { flex: 1, paddingLeft: 10, display: 'flex' } }, it ? toSmartTitleCase(it.description) : '')
             );
           })
@@ -417,7 +417,7 @@ export function createDocumentImageResponse(
             { key: String(idx), style: { display: 'flex', fontSize: 11.5, height: 24, alignItems: 'center' } },
             React.createElement('div', { style: { width: 38, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, String(idx + 1)),
             React.createElement('div', { style: { width: 44, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, String(it.qty)),
-            React.createElement('div', { style: { width: 48, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, toSmartTitleCase(it.unit || 'Pcs')),
+            React.createElement('div', { style: { width: 48, justifyContent: 'center', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, String(it.unit || 'PCS').trim().toUpperCase()),
             React.createElement('div', { style: { flex: 1, paddingLeft: 8, borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, toSmartTitleCase(it.description)),
             React.createElement('div', { style: { width: 124, paddingRight: 6, justifyContent: 'flex-end', borderRight: '1px solid #262e38', height: '100%', alignItems: 'center', display: 'flex' } }, fmtRp2(it.unitPrice)),
             React.createElement('div', { style: { width: 124, paddingRight: 6, justifyContent: 'flex-end', height: '100%', alignItems: 'center', display: 'flex' } }, fmtRp2(it.qty * it.unitPrice))

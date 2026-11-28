@@ -66,9 +66,10 @@ export function SuratJalanTable({ items, onChange }: SuratJalanTableProps) {
                 <TableCell>
                   <Input
                     aria-label={`Satuan barang baris ${idx + 1}`}
+                    list="sj-satuan-options"
                     value={item.satuan}
-                    onChange={(e) => updateItem(item.id, 'satuan', e.target.value)}
-                    placeholder="Pcs/Unit"
+                    onChange={(e) => updateItem(item.id, 'satuan', e.target.value.toUpperCase())}
+                    placeholder="PCS/UNIT"
                     autoComplete="off"
                   />
                 </TableCell>
@@ -111,6 +112,18 @@ export function SuratJalanTable({ items, onChange }: SuratJalanTableProps) {
       <Button type="button" variant="outline" onClick={addItem} className="w-full border-dashed">
         <Plus className="w-4 h-4" aria-hidden="true" /> Tambah Baris Barang
       </Button>
+      <datalist id="sj-satuan-options">
+        <option value="PCS" />
+        <option value="PAKET" />
+        <option value="CTN" />
+        <option value="RIM" />
+        <option value="DUS" />
+        <option value="BOX" />
+        <option value="ROL" />
+        <option value="SET" />
+        <option value="UNIT" />
+        <option value="KG" />
+      </datalist>
     </div>
   );
 }

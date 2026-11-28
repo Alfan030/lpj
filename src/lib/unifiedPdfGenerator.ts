@@ -291,7 +291,7 @@ function drawInvoiceLayout(
     const total = it.qty * it.unitPrice;
     page.drawText(String(idx + 1), { x: colX[0] + 9, y: rowY, size: 8.5, font: f.fontReg });
     page.drawText(String(it.qty), { x: colX[1] + 8, y: rowY, size: 8.5, font: f.fontReg });
-    page.drawText(sanitizeWinAnsi(it.unit || 'Pcs'), { x: colX[2] + 6, y: rowY, size: 8.5, font: f.fontReg });
+    page.drawText(sanitizeWinAnsi(String(it.unit || 'PCS').trim().toUpperCase()), { x: colX[2] + 6, y: rowY, size: 8.5, font: f.fontReg });
     page.drawText(sanitizeWinAnsi(toSmartTitleCase(it.description)).slice(0, 48), { x: colX[3] + 6, y: rowY, size: 8.5, font: f.fontReg });
     const pStr = fmtRp2(it.unitPrice);
     const tStr = fmtRp2(total);
@@ -399,7 +399,7 @@ function drawPenawaranLayout(
     const total = it.qty * it.unitPrice;
     page.drawText(String(idx + 1), { x: colX[0] + 9, y: rowY, size: 8.5, font: f.fontReg });
     page.drawText(String(it.qty), { x: colX[1] + 8, y: rowY, size: 8.5, font: f.fontReg });
-    page.drawText(sanitizeWinAnsi(it.unit || 'Pcs'), { x: colX[2] + 6, y: rowY, size: 8.5, font: f.fontReg });
+    page.drawText(sanitizeWinAnsi(String(it.unit || 'PCS').trim().toUpperCase()), { x: colX[2] + 6, y: rowY, size: 8.5, font: f.fontReg });
     page.drawText(sanitizeWinAnsi(toSmartTitleCase(it.description)).slice(0, 48), { x: colX[3] + 6, y: rowY, size: 8.5, font: f.fontReg });
     const pStr = fmtRp2(it.unitPrice);
     const tStr = fmtRp2(total);
@@ -512,7 +512,7 @@ function drawSuratJalanLayout(
     if (it) {
       const ty = yLine + rowH / 2 - 2.8;
       page.drawText(String(r + 1), { x: colX[0] + 13, y: ty, size: 8.3, font: f.fontReg });
-      page.drawText(`${it.qty} ${sanitizeWinAnsi(it.unit || 'Pcs')}`, { x: colX[1] + 10, y: ty, size: 8.3, font: f.fontReg });
+      page.drawText(`${it.qty} ${sanitizeWinAnsi(String(it.unit || 'PCS').trim().toUpperCase())}`, { x: colX[1] + 10, y: ty, size: 8.3, font: f.fontReg });
       page.drawText(sanitizeWinAnsi(toSmartTitleCase(it.description)).slice(0, 88), { x: colX[2] + 10, y: ty, size: 8.3, font: f.fontReg });
     }
   }

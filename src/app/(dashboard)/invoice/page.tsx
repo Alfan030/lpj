@@ -191,7 +191,7 @@ export default function InvoicePage() {
           .map((i) => ({
             nama: i.nama,
             qty: i.qty,
-            satuan: i.satuan || 'Pcs',
+            satuan: (i.satuan || 'PCS').trim().toUpperCase(),
             harga: i.harga,
             diskon: i.diskon,
           })),
@@ -226,7 +226,7 @@ export default function InvoicePage() {
       .map((i) => ({
         description: i.nama,
         qty: i.qty,
-        unit: i.satuan || 'Pcs',
+        unit: (i.satuan || 'PCS').trim().toUpperCase(),
         unitPrice: i.harga,
         itemDiscount: i.diskon,
         isLuxuryGoods: i.isLuxuryGoods || ppnRate === 12,

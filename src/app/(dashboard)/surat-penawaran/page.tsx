@@ -132,7 +132,7 @@ export default function SuratPenawaranPage() {
           .map((i) => ({
             nama: i.nama,
             qty: i.qty,
-            satuan: i.satuan || 'Pcs',
+            satuan: (i.satuan || 'PCS').trim().toUpperCase(),
             harga: i.harga || 0,
             diskon: i.diskon || 0,
           })),
@@ -165,7 +165,7 @@ export default function SuratPenawaranPage() {
       .map((i) => ({
         description: i.nama,
         qty: i.qty,
-        unit: i.satuan || 'Pcs',
+        unit: (i.satuan || 'PCS').trim().toUpperCase(),
         unitPrice: i.harga || 0,
         itemDiscount: i.diskon || 0,
         isLuxuryGoods: ppnRate === 12,

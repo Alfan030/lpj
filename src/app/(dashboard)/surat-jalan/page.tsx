@@ -187,7 +187,7 @@ export default function SuratJalanPage() {
           .map((i) => ({
             nama: i.nama,
             qty: i.qty,
-            satuan: i.satuan || 'Pcs',
+            satuan: (i.satuan || 'PCS').trim().toUpperCase(),
             keterangan: i.keterangan || null,
             harga: 0,
             diskon: 0,
@@ -239,7 +239,7 @@ export default function SuratJalanPage() {
       .map((i) => ({
         description: i.nama,
         qty: i.qty,
-        unit: i.satuan || 'Pcs',
+        unit: (i.satuan || 'PCS').trim().toUpperCase(),
         unitPrice: 0,
         notes: i.keterangan || '',
       })),
@@ -465,7 +465,7 @@ export default function SuratJalanPage() {
                         id: Math.random().toString(36).slice(2, 11),
                         nama: i.nama_barang_jasa || i.nama || '',
                         qty: i.qty,
-                        satuan: i.satuan || 'Pcs',
+                        satuan: (i.satuan || 'PCS').trim().toUpperCase(),
                         keterangan: i.keterangan || '',
                       }))
                     );

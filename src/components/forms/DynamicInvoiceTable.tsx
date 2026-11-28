@@ -148,6 +148,18 @@ function AutocompleteInput({
           ))}
         </div>
       )}
+      <datalist id="satuan-options">
+        <option value="PCS" />
+        <option value="PAKET" />
+        <option value="CTN" />
+        <option value="RIM" />
+        <option value="DUS" />
+        <option value="BOX" />
+        <option value="ROL" />
+        <option value="SET" />
+        <option value="UNIT" />
+        <option value="KG" />
+      </datalist>
     </div>
   );
 }
@@ -268,9 +280,10 @@ export function DynamicInvoiceTable({
                   <TableCell className="align-top pt-3">
                     <Input
                       aria-label={`Satuan baris ${idx + 1}`}
+                      list="satuan-options"
                       value={item.satuan}
-                      onChange={(e) => updateItem(item.id, 'satuan', e.target.value)}
-                      placeholder="Pcs"
+                      onChange={(e) => updateItem(item.id, 'satuan', e.target.value.toUpperCase())}
+                      placeholder="PCS"
                       autoComplete="off"
                     />
                   </TableCell>
@@ -457,6 +470,18 @@ export function DynamicInvoiceTable({
           )}
         </div>
       </div>
+      <datalist id="satuan-options">
+        <option value="PCS" />
+        <option value="PAKET" />
+        <option value="CTN" />
+        <option value="RIM" />
+        <option value="DUS" />
+        <option value="BOX" />
+        <option value="ROL" />
+        <option value="SET" />
+        <option value="UNIT" />
+        <option value="KG" />
+      </datalist>
     </div>
   );
 }
