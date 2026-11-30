@@ -3,7 +3,7 @@ import { getAdminClient } from '@/lib/supabase-admin';
 import { DEFAULT_COMPANY_SETTINGS } from '@/store/useStore';
 import { terbilangRupiah } from '@/lib/terbilang';
 import type { RenderDocPayload } from '@/lib/documentRenderer';
-import { formatOfficialDocNumber, extractSequenceFromDocNumber } from '@/lib/docNumbering';
+import { formatOfficialDocNumber, extractSequenceFromDocNumber, normalizeProductName } from '@/lib/docNumbering';
 import { newActivationToken, normalizePhone, normalizeTelegramUsername } from '@/lib/userIdentity';
 import { toSmartTitleCase, toUpperCode, formatItemDescription } from '@/lib/textFormat';
 import { lookupClientByName } from '@/lib/clientLookup';
@@ -43,6 +43,36 @@ export interface BotDbAdapter {
   createFixedAsset(p: CreateFixedAssetInput): Promise<{ assetCode: string }>;
   createClient(p: CreateClientInput): Promise<void>;
   createProduct(p: CreateProductInput): Promise<void>;
+  recordPurchase(p: {
+    productName: string;
+    qty: number;
+    unit?: string;
+    buyPrice?: number;
+    supplierName?: string;
+    purchaseDate?: string;
+    notes?: string;
+  }): Promise<{ productName: string; newStock: number }>;
+  checkProductPrice(productName: string): Promise<{
+    id: number;
+    name: string;
+    unit: string;
+    buyPrice: number;
+    sellPrice: number;
+    stockQty: number;
+    history: {
+      oldBuyPrice: number;
+      newBuyPrice: number;
+      oldSellPrice: number;
+      newSellPrice: number;
+      source: string;
+      createdAt: string;
+    }[];
+  } | null>;
+  updateProductPrice(p: {
+    productName: string;
+    buyPrice?: number;
+    sellPrice?: number;
+  }): Promise<{ name: string; buyPrice: number; sellPrice: number }>;
   hasActiveOwner(): Promise<boolean>;
   createPendingBotUser(p: {
     fullName: string;
@@ -970,6 +1000,10 @@ export const supabaseBotDb: BotDbAdapter = {
 
   async createClient(p: CreateClientInput) {
     const sb = getBotSupabaseClient();
+    const existing = await lookupClientByName(p.companyName, sb);
+    if (existing) {
+      throw new Error(`Klien "${existing.companyName}" sudah terdaftar di master klien.`);
+    }
     const basic = {
       nama_perusahaan: toSmartTitleCase(p.companyName),
       npwp: p.npwp ? toUpperCode(p.npwp) : null,
@@ -992,10 +1026,22 @@ export const supabaseBotDb: BotDbAdapter = {
 
   async createProduct(p: CreateProductInput) {
     const sb = getBotSupabaseClient();
+    const formattedName = formatItemDescription(p.name);
+    const norm = normalizeProductName(formattedName);
+    const { data: existingList } = await sb.from('products').select('id, nama_barang, harga_modal, harga_jual');
+    const dup = (existingList || []).find(
+      (row: any) => normalizeProductName(row.nama_barang || '') === norm
+    );
+    if (dup) {
+      throw new Error(
+        `Barang "${dup.nama_barang}" sudah ada (Modal: Rp${Number(dup.harga_modal || 0).toLocaleString('id-ID')}, Jual: Rp${Number(dup.harga_jual || 0).toLocaleString('id-ID')}). Gunakan update harga barang.`
+      );
+    }
+
     const basic = {
       kode_barang: p.sku ? toUpperCode(p.sku) : null,
-      nama_barang: toSmartTitleCase(p.name),
-      satuan: toSmartTitleCase(p.unit || 'Pcs') || 'Pcs',
+      nama_barang: formattedName,
+      satuan: String(p.unit || 'PCS').trim().toUpperCase() || 'PCS',
       harga_modal: p.buyPrice || 0,
       harga_jual: p.sellPrice,
     };
@@ -1007,6 +1053,193 @@ export const supabaseBotDb: BotDbAdapter = {
       error = retry.error;
     }
     if (error) throw new Error(`Gagal menyimpan barang: ${error.message}`);
+  },
+
+  async recordPurchase(p) {
+    const sb = getBotSupabaseClient();
+    const formattedName = formatItemDescription(p.productName);
+    const norm = normalizeProductName(formattedName);
+    const qty = Math.max(1, Number(p.qty) || 1);
+    const buyPrice = Math.max(0, Number(p.buyPrice) || 0);
+    const unit = String(p.unit || 'PCS').trim().toUpperCase() || 'PCS';
+
+    const { data: allProducts } = await sb
+      .from('products')
+      .select('id, nama_barang, satuan, stock_qty, harga_modal, harga_jual');
+    const existing = (allProducts || []).find(
+      (row: any) =>
+        normalizeProductName(row.nama_barang || '') === norm ||
+        String(row.nama_barang || '').toLowerCase().includes(formattedName.toLowerCase())
+    );
+
+    let productId: number | null = null;
+    let resolvedName = formattedName;
+    let newStock = qty;
+
+    if (existing) {
+      productId = Number(existing.id);
+      resolvedName = existing.nama_barang;
+      newStock = (Number(existing.stock_qty) || 0) + qty;
+      const oldBuy = Number(existing.harga_modal) || 0;
+      const nextBuy = buyPrice > 0 ? buyPrice : oldBuy;
+
+      await sb
+        .from('products')
+        .update({ stock_qty: newStock, harga_modal: nextBuy })
+        .eq('id', productId);
+
+      if (buyPrice > 0 && buyPrice !== oldBuy) {
+        try {
+          await sb.from('product_price_history').insert([
+            {
+              product_id: productId,
+              product_name: resolvedName,
+              old_buy_price: oldBuy,
+              new_buy_price: nextBuy,
+              old_sell_price: Number(existing.harga_jual) || 0,
+              new_sell_price: Number(existing.harga_jual) || 0,
+              source: 'purchase',
+            },
+          ]);
+        } catch {
+          // Abaikan jika tabel history belum tersedia
+        }
+      }
+    } else {
+      const { data: created } = await sb
+        .from('products')
+        .insert([
+          {
+            nama_barang: formattedName,
+            satuan: unit,
+            harga_modal: buyPrice,
+            harga_jual: 0,
+            stock_qty: qty,
+            min_stock: 0,
+          },
+        ])
+        .select('id')
+        .maybeSingle();
+      productId = created?.id ? Number(created.id) : null;
+    }
+
+    try {
+      await sb.from('purchase_records').insert([
+        {
+          product_id: productId,
+          product_name: resolvedName,
+          supplier_name: p.supplierName ? toSmartTitleCase(p.supplierName) : null,
+          qty,
+          unit: existing?.satuan || unit,
+          buy_price: buyPrice,
+          total_amount: qty * buyPrice,
+          purchase_date: p.purchaseDate || todayIso(),
+          notes: p.notes ? toSmartTitleCase(p.notes) : null,
+          source_channel: 'telegram',
+        },
+      ]);
+    } catch {
+      // Abaikan jika tabel purchase_records belum dimigrasikan
+    }
+
+    return { productName: resolvedName, newStock };
+  },
+
+  async checkProductPrice(productName: string) {
+    const sb = getBotSupabaseClient();
+    const norm = normalizeProductName(productName);
+    const { data: list } = await sb
+      .from('products')
+      .select('id, nama_barang, satuan, harga_modal, harga_jual, stock_qty')
+      .ilike('nama_barang', `%${productName.trim()}%`)
+      .limit(10);
+
+    const rows = list || [];
+    const matched =
+      rows.find((r: any) => normalizeProductName(r.nama_barang || '') === norm) || rows[0];
+    if (!matched) return null;
+
+    let history: any[] = [];
+    try {
+      const { data: histRows } = await sb
+        .from('product_price_history')
+        .select('*')
+        .eq('product_id', Number(matched.id))
+        .order('created_at', { ascending: false })
+        .limit(5);
+      history = (histRows || []).map((h: any) => ({
+        oldBuyPrice: Number(h.old_buy_price) || 0,
+        newBuyPrice: Number(h.new_buy_price) || 0,
+        oldSellPrice: Number(h.old_sell_price) || 0,
+        newSellPrice: Number(h.new_sell_price) || 0,
+        source: String(h.source || 'web'),
+        createdAt: String(h.created_at || ''),
+      }));
+    } catch {
+      history = [];
+    }
+
+    return {
+      id: Number(matched.id),
+      name: String(matched.nama_barang || ''),
+      unit: String(matched.satuan || 'PCS').toUpperCase(),
+      buyPrice: Number(matched.harga_modal) || 0,
+      sellPrice: Number(matched.harga_jual) || 0,
+      stockQty: Number(matched.stock_qty) || 0,
+      history,
+    };
+  },
+
+  async updateProductPrice(p) {
+    const sb = getBotSupabaseClient();
+    const norm = normalizeProductName(p.productName);
+    const { data: list } = await sb
+      .from('products')
+      .select('id, nama_barang, harga_modal, harga_jual')
+      .ilike('nama_barang', `%${p.productName.trim()}%`)
+      .limit(10);
+
+    const rows = list || [];
+    const matched =
+      rows.find((r: any) => normalizeProductName(r.nama_barang || '') === norm) || rows[0];
+    if (!matched) {
+      throw new Error(`Barang "${p.productName}" tidak ditemukan di master barang.`);
+    }
+
+    const oldBuy = Number(matched.harga_modal) || 0;
+    const oldSell = Number(matched.harga_jual) || 0;
+    const nextBuy = p.buyPrice != null ? p.buyPrice : oldBuy;
+    const nextSell = p.sellPrice != null ? p.sellPrice : oldSell;
+
+    const { error } = await sb
+      .from('products')
+      .update({ harga_modal: nextBuy, harga_jual: nextSell })
+      .eq('id', Number(matched.id));
+    if (error) throw new Error(`Gagal update harga barang: ${error.message}`);
+
+    if (nextBuy !== oldBuy || nextSell !== oldSell) {
+      try {
+        await sb.from('product_price_history').insert([
+          {
+            product_id: Number(matched.id),
+            product_name: matched.nama_barang,
+            old_buy_price: oldBuy,
+            new_buy_price: nextBuy,
+            old_sell_price: oldSell,
+            new_sell_price: nextSell,
+            source: 'telegram',
+          },
+        ]);
+      } catch {
+        // Abaikan jika tabel history belum tersedia
+      }
+    }
+
+    return {
+      name: String(matched.nama_barang || ''),
+      buyPrice: nextBuy,
+      sellPrice: nextSell,
+    };
   },
 
   async hasActiveOwner() {

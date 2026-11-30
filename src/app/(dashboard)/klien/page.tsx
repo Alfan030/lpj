@@ -177,6 +177,7 @@ export default function KlienPage() {
                   setIsDialogOpen(false);
                   setEditingClient(null);
                 }}
+                onSwitchToEdit={(existing) => setEditingClient(existing)}
                 initialData={editingClient || undefined}
               />
             </DialogContent>

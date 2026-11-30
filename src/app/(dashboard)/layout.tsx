@@ -1,5 +1,6 @@
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopHeader } from "@/components/layout/TopHeader";
+import { FloatingAiAssistant } from "@/components/FloatingAiAssistant";
 
 export default function DashboardLayout({
   children,
@@ -19,6 +20,7 @@ export default function DashboardLayout({
           <span>Jl. Candi Lontar Tengah XII / 22 Blok 43-J, Surabaya</span>
         </footer>
       </div>
+      <FloatingAiAssistant />
     </div>
   );
 }

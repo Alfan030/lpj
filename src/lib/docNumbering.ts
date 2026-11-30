@@ -35,6 +35,16 @@ export function getClientCode3(clientName: string): string {
   return (cleaned + 'UMM').slice(0, 3);
 }
 
+/** Normalisasi nama barang untuk pengecekan anti-duplikat */
+export function normalizeProductName(name: string): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function resolveDocPrefix(
   docType?: string,
   customPrefix?: string

@@ -15,6 +15,9 @@ export type AiIntent =
   | 'update_draft'
   | 'record_payment'
   | 'record_cash_tx'
+  | 'record_purchase'
+  | 'check_product_price'
+  | 'update_product_price'
   | 'create_fixed_asset'
   | 'create_client'
   | 'create_product'
@@ -55,6 +58,9 @@ const INTENTS: AiIntent[] = [
   'update_draft',
   'record_payment',
   'record_cash_tx',
+  'record_purchase',
+  'check_product_price',
+  'update_product_price',
   'create_fixed_asset',
   'create_client',
   'create_product',
@@ -100,6 +106,9 @@ Intent yang tersedia:
 - update_draft: {clientName?, items?:[{description, qty, unit?, unitPrice}], unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, poNumber?, poDate?, salesDiscount?, includePpn?, notes?}  (dipakai HANYA bila ada DRAFT DOKUMEN AKTIF yang belum di-approve dan pengguna ingin menambah item, menghapus/mengubah item, mengubah satuan/qty/harga/diskon, mengubah klien, atau menambahkan No. PO & Tanggal PO; kembalikan daftar "items" LENGKAP hasil penggabungan draft aktif + revisi terbaru)
 - record_payment: {docNumber?, clientName?, amountPaid, paymentDate?, paymentMethod?, pph23Withheld?, bupotNumber?}  (pelunasan invoice)
 - record_cash_tx: {txType:"income"|"expense", amount, categoryAccountCode?, description, txDate?, fiscalTag?:"promosi"|"entertainment"|"natura"|"sanksi"|null}  (kas & bank)
+- record_purchase: {productName, qty, unit?, buyPrice?, supplierName?, purchaseDate?, notes?}  (input pembelian barang / tambah stok gudang; contoh "beli 10 rim kertas A4 @42000 dari Toko ABC")
+- check_product_price: {productName}  (cek harga modal/jual terkini, stok, & riwayat perubahan harga barang)
+- update_product_price: {productName, buyPrice?, sellPrice?}  (ubah harga modal dan/atau harga jual barang yang sudah ada di master)
 - create_fixed_asset: {assetName, acquisitionDate, acquisitionCost, commercialLifeYears, fiscalGroup:"kelompok_1"|"kelompok_2"|"kelompok_3"|"kelompok_4"|"bangunan_permanen"|"bangunan_non_permanen"}
 - create_client: {companyName, npwp?, address?, email?, phoneWa?, picName?}
 - create_product: {name, unit?, buyPrice?, sellPrice, stockQty?}
@@ -349,7 +358,7 @@ export function sanitizeIntent(
       };
     }
     case 'create_product': {
-      const name = toSmartTitleCase(toStr(d.name));
+      const name = formatItemDescription(toStr(d.name));
       const sellPrice = toMoney(d.sellPrice);
       if (!name) return clarify('Apa nama barang yang ingin ditambahkan?');
       if (sellPrice <= 0) return clarify(`Berapa harga jual "${name}"?`);
@@ -358,10 +367,49 @@ export function sanitizeIntent(
         data: {
           name,
           sku: d.sku ? toUpperCode(toStr(d.sku)) : '',
-          unit: toSmartTitleCase(toStr(d.unit)) || 'Pcs',
+          unit: (toStr(d.unit) || 'PCS').toUpperCase(),
           buyPrice: toMoney(d.buyPrice),
           sellPrice,
           stockQty: d.stockQty == null ? 0 : Math.max(0, Math.round(Number(d.stockQty)) || 0),
+        },
+      };
+    }
+    case 'record_purchase': {
+      const productName = formatItemDescription(toStr(d.productName ?? d.name));
+      const qty = toQty(d.qty);
+      if (!productName) return clarify('Barang apa yang dibeli dan berapa qty-nya?');
+      return {
+        intent,
+        data: {
+          productName,
+          qty,
+          unit: (toStr(d.unit) || 'PCS').toUpperCase(),
+          buyPrice: toMoney(d.buyPrice ?? d.unitPrice ?? d.price),
+          supplierName: d.supplierName ? toSmartTitleCase(toStr(d.supplierName)) : undefined,
+          purchaseDate: toDate(d.purchaseDate),
+          notes: d.notes ? toSmartTitleCase(toStr(d.notes)) : undefined,
+        },
+      };
+    }
+    case 'check_product_price': {
+      const productName = formatItemDescription(toStr(d.productName ?? d.name ?? d.keyword));
+      if (!productName) return clarify('Sebutkan nama barang yang ingin dicek harganya.');
+      return { intent, data: { productName } };
+    }
+    case 'update_product_price': {
+      const productName = formatItemDescription(toStr(d.productName ?? d.name));
+      const buyPrice = d.buyPrice != null ? toMoney(d.buyPrice) : undefined;
+      const sellPrice = d.sellPrice != null ? toMoney(d.sellPrice) : undefined;
+      if (!productName) return clarify('Barang apa yang ingin diubah harganya?');
+      if (buyPrice == null && sellPrice == null) {
+        return clarify(`Sebutkan harga modal atau harga jual baru untuk "${productName}".`);
+      }
+      return {
+        intent,
+        data: {
+          productName,
+          buyPrice,
+          sellPrice,
         },
       };
     }

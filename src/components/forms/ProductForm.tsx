@@ -4,18 +4,24 @@ import { useState } from 'react';
 import { useStore, Product } from '@/store/useStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2 } from 'lucide-react';
+import { normalizeProductName } from '@/lib/docNumbering';
+import { supabase } from '@/lib/supabase';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { formatRupiah } from '@/utils/format';
 
 interface ProductFormProps {
   onSuccess: () => void;
   initialData?: Product;
+  onSwitchToEdit?: (existing: Product) => void;
 }
 
-export function ProductForm({ onSuccess, initialData }: ProductFormProps) {
+export function ProductForm({ onSuccess, initialData, onSwitchToEdit }: ProductFormProps) {
+  const products = useStore((state) => state.products);
   const addProduct = useStore((state) => state.addProduct);
   const updateProduct = useStore((state) => state.updateProduct);
   const [loading, setLoading] = useState(false);
+  const [duplicateProduct, setDuplicateProduct] = useState<Product | null>(null);
 
   const [formData, setFormData] = useState({
     kode_barang: initialData?.kode_barang || '',
@@ -43,13 +49,47 @@ export function ProductForm({ onSuccess, initialData }: ProductFormProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setDuplicateProduct(null);
+
+    if (!initialData) {
+      const norm = normalizeProductName(formData.nama_barang);
+      const existing = products.find((p) => normalizeProductName(p.nama_barang) === norm);
+      if (existing) {
+        setDuplicateProduct(existing);
+        toast.error(`Barang "${existing.nama_barang}" sudah terdaftar. Gunakan Update Harga.`);
+        return;
+      }
+    }
+
     setLoading(true);
     try {
+      const normalizedSatuan = (formData.satuan || 'PCS').trim().toUpperCase() || 'PCS';
+      const payload = { ...formData, satuan: normalizedSatuan };
+
       if (initialData) {
-        await updateProduct(initialData.id, formData);
+        await updateProduct(initialData.id, payload);
+        const buyChanged = Number(payload.harga_modal) !== Number(initialData.harga_modal || 0);
+        const sellChanged = Number(payload.harga_jual) !== Number(initialData.harga_jual || 0);
+        if (buyChanged || sellChanged) {
+          try {
+            await supabase.from('product_price_history').insert([
+              {
+                product_id: Number(initialData.id),
+                product_name: payload.nama_barang,
+                old_buy_price: Number(initialData.harga_modal) || 0,
+                new_buy_price: Number(payload.harga_modal) || 0,
+                old_sell_price: Number(initialData.harga_jual) || 0,
+                new_sell_price: Number(payload.harga_jual) || 0,
+                source: 'web',
+              },
+            ]);
+          } catch {
+            // Abaikan bila tabel history belum dimigrasikan
+          }
+        }
         toast.success('Data barang berhasil diperbarui.');
       } else {
-        await addProduct(formData);
+        await addProduct(payload);
         toast.success('Barang baru berhasil ditambahkan.');
       }
       onSuccess();
@@ -63,6 +103,39 @@ export function ProductForm({ onSuccess, initialData }: ProductFormProps) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      {duplicateProduct && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-xs space-y-2"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-foreground">
+                Barang &ldquo;{duplicateProduct.nama_barang}&rdquo; sudah ada di master!
+              </p>
+              <p className="text-muted-foreground mt-0.5">
+                Satuan: {duplicateProduct.satuan} | Stok: {duplicateProduct.stock_qty ?? 0} | Modal:{' '}
+                {formatRupiah(duplicateProduct.harga_modal || 0)} | Jual:{' '}
+                {formatRupiah(duplicateProduct.harga_jual || 0)}
+              </p>
+            </div>
+          </div>
+          {onSwitchToEdit && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDuplicateProduct(null);
+                onSwitchToEdit(duplicateProduct);
+              }}
+            >
+              Update Harga Barang Ini
+            </Button>
+          )}
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <label htmlFor="prod-kode" className="block text-sm font-medium text-foreground">

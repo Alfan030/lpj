@@ -29,10 +29,14 @@ import {
   Search,
   AlertCircle,
   RefreshCw,
+  ShoppingBag,
+  History,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/providers/AuthProvider';
 import { formatRupiah } from '@/utils/format';
+import { supabase } from '@/lib/supabase';
+import { normalizeProductName } from '@/lib/docNumbering';
 
 export default function BarangPage() {
   const { role } = useAuth();
@@ -40,10 +44,27 @@ export default function BarangPage() {
   const productsLoading = useStore((state) => state.productsLoading);
   const productsError = useStore((state) => state.productsError);
   const fetchProducts = useStore((state) => state.fetchProducts);
+  const addProduct = useStore((state) => state.addProduct);
+  const updateProduct = useStore((state) => state.updateProduct);
   const deleteProduct = useStore((state) => state.deleteProduct);
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isPurchaseOpen, setIsPurchaseOpen] = useState(false);
+  const [savingPurchase, setSavingPurchase] = useState(false);
+  const [purchaseForm, setPurchaseForm] = useState({
+    productId: '',
+    newProductName: '',
+    unit: 'PCS',
+    supplierName: '',
+    qty: 1,
+    buyPrice: 0,
+    purchaseDate: new Date().toISOString().split('T')[0],
+    notes: '',
+  });
+  const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
+  const [historyRows, setHistoryRows] = useState<any[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [deletingId, setDeletingId] = useState<string | number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,6 +78,124 @@ export default function BarangPage() {
   useEffect(() => {
     fetchProducts();
   }, [fetchProducts]);
+
+  const handleOpenHistory = async (product: Product) => {
+    setHistoryProduct(product);
+    setHistoryLoading(true);
+    setHistoryRows([]);
+    try {
+      const { data } = await supabase
+        .from('product_price_history')
+        .select('*')
+        .eq('product_id', Number(product.id))
+        .order('created_at', { ascending: false })
+        .limit(5);
+      setHistoryRows(data || []);
+    } catch {
+      setHistoryRows([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const handleSavePurchase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const qty = Math.max(1, Number(purchaseForm.qty) || 1);
+    const buyPrice = Math.max(0, Number(purchaseForm.buyPrice) || 0);
+    setSavingPurchase(true);
+    try {
+      let targetProduct = products.find((p) => String(p.id) === purchaseForm.productId);
+      if (!targetProduct) {
+        const rawName = purchaseForm.newProductName.trim();
+        if (!rawName) {
+          toast.error('Pilih barang atau ketik nama barang baru.');
+          return;
+        }
+        const existing = products.find(
+          (p) => normalizeProductName(p.nama_barang) === normalizeProductName(rawName)
+        );
+        if (existing) {
+          targetProduct = existing;
+        } else {
+          await addProduct({
+            kode_barang: '',
+            nama_barang: rawName,
+            satuan: (purchaseForm.unit || 'PCS').trim().toUpperCase() || 'PCS',
+            harga_modal: buyPrice,
+            harga_jual: 0,
+            stock_qty: qty,
+            min_stock: 0,
+          });
+          await fetchProducts();
+          const refreshed = useStore
+            .getState()
+            .products.find((p) => normalizeProductName(p.nama_barang) === normalizeProductName(rawName));
+          if (refreshed) targetProduct = refreshed;
+        }
+      } else {
+        const nextStock = (targetProduct.stock_qty ?? 0) + qty;
+        const nextBuy = buyPrice > 0 ? buyPrice : targetProduct.harga_modal || 0;
+        const oldBuy = Number(targetProduct.harga_modal) || 0;
+        await updateProduct(targetProduct.id, {
+          stock_qty: nextStock,
+          harga_modal: nextBuy,
+        });
+        if (buyPrice > 0 && buyPrice !== oldBuy) {
+          try {
+            await supabase.from('product_price_history').insert([
+              {
+                product_id: Number(targetProduct.id),
+                product_name: targetProduct.nama_barang,
+                old_buy_price: oldBuy,
+                new_buy_price: nextBuy,
+                old_sell_price: Number(targetProduct.harga_jual) || 0,
+                new_sell_price: Number(targetProduct.harga_jual) || 0,
+                source: 'purchase',
+              },
+            ]);
+          } catch {
+            // Abaikan jika tabel history belum tersedia
+          }
+        }
+      }
+
+      try {
+        await supabase.from('purchase_records').insert([
+          {
+            product_id: targetProduct ? Number(targetProduct.id) : null,
+            product_name: targetProduct?.nama_barang || purchaseForm.newProductName.trim(),
+            supplier_name: purchaseForm.supplierName.trim() || null,
+            qty,
+            unit: targetProduct?.satuan || (purchaseForm.unit || 'PCS').trim().toUpperCase(),
+            buy_price: buyPrice,
+            total_amount: qty * buyPrice,
+            purchase_date: purchaseForm.purchaseDate,
+            notes: purchaseForm.notes.trim() || null,
+            source_channel: 'web',
+          },
+        ]);
+      } catch {
+        // Abaikan jika tabel purchase_records belum dimigrasikan
+      }
+
+      toast.success('Pembelian barang tersimpan dan stok diperbarui.');
+      setIsPurchaseOpen(false);
+      setPurchaseForm({
+        productId: '',
+        newProductName: '',
+        unit: 'PCS',
+        supplierName: '',
+        qty: 1,
+        buyPrice: 0,
+        purchaseDate: new Date().toISOString().split('T')[0],
+        notes: '',
+      });
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mencatat pembelian barang.');
+    } finally {
+      setSavingPurchase(false);
+    }
+  };
 
   const handleDelete = async (productId: string | number, name: string) => {
     if (confirm(`Yakin ingin menghapus barang "${name}"?`)) {
@@ -85,6 +224,131 @@ export default function BarangPage() {
         </div>
 
         <div className="flex flex-wrap gap-2.5">
+          <Dialog open={isPurchaseOpen} onOpenChange={setIsPurchaseOpen}>
+            <Button type="button" variant="outline" onClick={() => setIsPurchaseOpen(true)}>
+              <ShoppingBag className="w-4 h-4 text-primary" aria-hidden="true" />
+              Input Pembelian
+            </Button>
+            <DialogContent className="sm:max-w-[460px] rounded-xl p-6">
+              <DialogHeader>
+                <DialogTitle className="text-lg font-bold text-foreground">
+                  Input Pembelian Barang (Tambah Stok)
+                </DialogTitle>
+              </DialogHeader>
+              <form onSubmit={handleSavePurchase} className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <label htmlFor="pur-prod" className="block text-sm font-medium text-foreground">
+                    Pilih Barang Existing (atau kosongkan untuk barang baru)
+                  </label>
+                  <select
+                    id="pur-prod"
+                    value={purchaseForm.productId}
+                    onChange={(e) => {
+                      const chosen = products.find((p) => String(p.id) === e.target.value);
+                      setPurchaseForm({
+                        ...purchaseForm,
+                        productId: e.target.value,
+                        unit: chosen?.satuan || purchaseForm.unit,
+                        buyPrice: chosen?.harga_modal || purchaseForm.buyPrice,
+                      });
+                    }}
+                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="">-- Barang Baru --</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {p.nama_barang} (Stok: {p.stock_qty ?? 0} {p.satuan})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {!purchaseForm.productId && (
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="col-span-2 space-y-1.5">
+                      <label htmlFor="pur-new-name" className="block text-sm font-medium">
+                        Nama Barang Baru <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        id="pur-new-name"
+                        required
+                        value={purchaseForm.newProductName}
+                        onChange={(e) => setPurchaseForm({ ...purchaseForm, newProductName: e.target.value })}
+                        placeholder="Nama barang"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor="pur-unit" className="block text-sm font-medium">
+                        Satuan
+                      </label>
+                      <Input
+                        id="pur-unit"
+                        value={purchaseForm.unit}
+                        onChange={(e) => setPurchaseForm({ ...purchaseForm, unit: e.target.value.toUpperCase() })}
+                      />
+                    </div>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1.5">
+                    <label htmlFor="pur-qty" className="block text-sm font-medium">
+                      Qty Beli
+                    </label>
+                    <Input
+                      id="pur-qty"
+                      type="number"
+                      min="1"
+                      required
+                      value={purchaseForm.qty}
+                      onChange={(e) => setPurchaseForm({ ...purchaseForm, qty: Math.max(1, Number(e.target.value) || 1) })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="pur-price" className="block text-sm font-medium">
+                      Harga Beli Satuan (Rp)
+                    </label>
+                    <Input
+                      id="pur-price"
+                      type="number"
+                      min="0"
+                      value={purchaseForm.buyPrice}
+                      onChange={(e) => setPurchaseForm({ ...purchaseForm, buyPrice: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1.5">
+                    <label htmlFor="pur-supplier" className="block text-sm font-medium">
+                      Supplier (Opsional)
+                    </label>
+                    <Input
+                      id="pur-supplier"
+                      value={purchaseForm.supplierName}
+                      onChange={(e) => setPurchaseForm({ ...purchaseForm, supplierName: e.target.value })}
+                      placeholder="Nama supplier"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="pur-date" className="block text-sm font-medium">
+                      Tanggal
+                    </label>
+                    <Input
+                      id="pur-date"
+                      type="date"
+                      value={purchaseForm.purchaseDate}
+                      onChange={(e) => setPurchaseForm({ ...purchaseForm, purchaseDate: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end pt-2">
+                  <Button type="submit" disabled={savingPurchase}>
+                    {savingPurchase && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                    Simpan Pembelian
+                  </Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
+
           <Dialog open={isImportOpen} onOpenChange={setIsImportOpen}>
             <Button type="button" variant="outline" onClick={() => setIsImportOpen(true)}>
               <FileSpreadsheet className="w-4 h-4 text-primary" aria-hidden="true" />
@@ -124,10 +388,12 @@ export default function BarangPage() {
                 </DialogTitle>
               </DialogHeader>
               <ProductForm
+                key={editingProduct ? String(editingProduct.id) : 'new'}
                 onSuccess={() => {
                   setIsDialogOpen(false);
                   setEditingProduct(null);
                 }}
+                onSwitchToEdit={(existing) => setEditingProduct(existing)}
                 initialData={editingProduct || undefined}
               />
             </DialogContent>
@@ -190,13 +456,13 @@ export default function BarangPage() {
                   <TableHead className="text-right">Stok</TableHead>
                   <TableHead className="text-right">Harga Modal</TableHead>
                   <TableHead className="text-right">Harga Jual</TableHead>
-                  {role === 'admin' && <TableHead className="w-[110px] text-right">Aksi</TableHead>}
+                  <TableHead className="w-[140px] text-right">Aksi</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredProducts.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={role === 'admin' ? 7 : 6} className="py-12 text-center">
+                    <TableCell colSpan={7} className="py-12 text-center">
                       <p className="text-sm font-medium text-foreground">
                         {searchQuery ? 'Barang yang dicari tidak ditemukan' : 'Belum ada data barang atau jasa'}
                       </p>
@@ -248,39 +514,50 @@ export default function BarangPage() {
                       <TableCell className="text-right text-[#065f46] dark:text-[#6ee7b7] font-semibold font-mono tabular-nums">
                         {formatRupiah(product.harga_jual || 0)}
                       </TableCell>
-                      {role === 'admin' && (
                         <TableCell className="text-right">
                           <div className="inline-flex items-center justify-end gap-1">
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon-sm"
-                              aria-label={`Edit ${product.nama_barang}`}
-                              onClick={() => {
-                                setEditingProduct(product);
-                                setIsDialogOpen(true);
-                              }}
+                              aria-label={`Riwayat harga ${product.nama_barang}`}
+                              onClick={() => handleOpenHistory(product)}
                             >
-                              <Edit3 className="w-4 h-4" aria-hidden="true" />
+                              <History className="w-4 h-4" aria-hidden="true" />
                             </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Hapus ${product.nama_barang}`}
-                              className="text-destructive hover:text-destructive"
-                              onClick={() => handleDelete(product.id, product.nama_barang)}
-                              disabled={deletingId === product.id}
-                            >
-                              {deletingId === product.id ? (
-                                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                              ) : (
-                                <Trash2 className="w-4 h-4" aria-hidden="true" />
-                              )}
-                            </Button>
+                            {role === 'admin' && (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`Edit ${product.nama_barang}`}
+                                  onClick={() => {
+                                    setEditingProduct(product);
+                                    setIsDialogOpen(true);
+                                  }}
+                                >
+                                  <Edit3 className="w-4 h-4" aria-hidden="true" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`Hapus ${product.nama_barang}`}
+                                  className="text-destructive hover:text-destructive"
+                                  onClick={() => handleDelete(product.id, product.nama_barang)}
+                                  disabled={deletingId === product.id}
+                                >
+                                  {deletingId === product.id ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                  )}
+                                </Button>
+                              </>
+                            )}
                           </div>
                         </TableCell>
-                      )}
                     </TableRow>
                   ))
                 )}
@@ -289,6 +566,48 @@ export default function BarangPage() {
           </div>
         )}
       </section>
+
+      <Dialog open={Boolean(historyProduct)} onOpenChange={(open) => !open && setHistoryProduct(null)}>
+        <DialogContent className="sm:max-w-[520px] rounded-xl p-6">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-foreground">
+              Riwayat Harga (Maks. 5) - {historyProduct?.nama_barang}
+            </DialogTitle>
+          </DialogHeader>
+          {historyProduct && (
+            <div className="space-y-3 text-sm">
+              <div className="rounded-lg border border-border bg-muted/40 p-3 flex justify-between">
+                <span>Harga Modal Saat Ini: <b>{formatRupiah(historyProduct.harga_modal || 0)}</b></span>
+                <span>Harga Jual Saat Ini: <b>{formatRupiah(historyProduct.harga_jual || 0)}</b></span>
+              </div>
+              {historyLoading ? (
+                <div className="py-6 flex justify-center">
+                  <Loader2 className="w-5 h-5 animate-spin text-primary" aria-hidden="true" />
+                </div>
+              ) : historyRows.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-4 text-center">
+                  Belum ada riwayat perubahan harga yang tercatat.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {historyRows.map((h: any, idx: number) => (
+                    <div key={h.id || idx} className="rounded-lg border border-border p-2.5 text-xs space-y-1">
+                      <div className="flex justify-between text-muted-foreground">
+                        <span>{new Date(h.created_at).toLocaleString('id-ID')}</span>
+                        <span className="uppercase font-mono">{h.source || 'web'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Modal: {formatRupiah(h.old_buy_price || 0)} -&gt; <b>{formatRupiah(h.new_buy_price || 0)}</b></span>
+                        <span>Jual: {formatRupiah(h.old_sell_price || 0)} -&gt; <b>{formatRupiah(h.new_sell_price || 0)}</b></span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -4,18 +4,22 @@ import { useState, useEffect } from 'react';
 import { useStore, Client } from '@/store/useStore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2 } from 'lucide-react';
+import { matchClientInList } from '@/lib/clientLookup';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface ClientFormProps {
   onSuccess?: (createdClient?: Client) => void;
   initialData?: Client;
+  onSwitchToEdit?: (existing: Client) => void;
 }
 
-export function ClientForm({ onSuccess, initialData }: ClientFormProps) {
+export function ClientForm({ onSuccess, initialData, onSwitchToEdit }: ClientFormProps) {
+  const clients = useStore((state) => state.clients);
   const addClient = useStore((state) => state.addClient);
   const updateClient = useStore((state) => state.updateClient);
   const [saving, setSaving] = useState(false);
+  const [duplicateClient, setDuplicateClient] = useState<Client | null>(null);
   const [formData, setFormData] = useState({
     nama: initialData?.nama || '',
     npwp: initialData?.npwp || '',
@@ -40,9 +44,19 @@ export function ClientForm({ onSuccess, initialData }: ClientFormProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setDuplicateClient(null);
     if (!formData.nama || !formData.alamat) {
       toast.error('Nama dan alamat klien wajib diisi.');
       return;
+    }
+
+    if (!initialData) {
+      const existing = matchClientInList(formData.nama, clients);
+      if (existing) {
+        setDuplicateClient(existing);
+        toast.error(`Perusahaan "${existing.nama}" sudah terdaftar di master klien.`);
+        return;
+      }
     }
 
     setSaving(true);
@@ -66,6 +80,38 @@ export function ClientForm({ onSuccess, initialData }: ClientFormProps) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 py-2">
+      {duplicateClient && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-xs space-y-2"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-foreground">
+                Klien &ldquo;{duplicateClient.nama}&rdquo; sudah terdaftar!
+              </p>
+              <p className="text-muted-foreground mt-0.5">
+                Alamat: {duplicateClient.alamat || '-'}
+                {duplicateClient.npwp ? ` | NPWP: ${duplicateClient.npwp}` : ''}
+              </p>
+            </div>
+          </div>
+          {onSwitchToEdit && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDuplicateClient(null);
+                onSwitchToEdit(duplicateClient);
+              }}
+            >
+              Edit Data Klien Ini
+            </Button>
+          )}
+        </div>
+      )}
       <div className="space-y-1.5">
         <label htmlFor="client-nama" className="block text-sm font-medium text-foreground">
           Nama Klien / Perusahaan <span className="text-destructive">*</span>

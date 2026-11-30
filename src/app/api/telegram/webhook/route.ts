@@ -110,9 +110,9 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           await db.upsertSession(chatId, existingUser.id, 'idle', 'start', {});
           await sendMessage(
             chatId,
-            `👋 Halo <b>${esc(existingUser.fullName)}</b>!\nChat ID Anda: <code>${chatId}</code> (Peran: <b>${existingUser.role.toUpperCase()}</b>).\n\nAnda bisa mengetik perintah bebas, contoh: <i>"buatkan invoice untuk PT Maju 10 kertas A4 @55000"</i>.`
+            `👋 Halo <b>${esc(existingUser.fullName)}</b> (${existingUser.role.toUpperCase()})! Mode <b>AI LontarERP</b> sudah aktif.\n\nLangsung kirim perintah teks bebas, voice note, atau lampirkan file PO (PDF/JPG/Excel) untuk membuat Invoice, Surat Jalan, Penawaran, cek harga barang, atau catat transaksi.`,
+            [[{ text: '📋 Buka Menu Cepat', callback_data: 'menu:open' }]]
           );
-          await showMainMenu(chatId, existingUser.fullName, existingUser.role);
         } else {
           await sendMessage(
             chatId,
@@ -262,6 +262,11 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             chatId,
             `📝 <b>Buat ${docType.replace('_', ' ').toUpperCase()}</b>\n\nMasukkan <b>Nama Perusahaan / Klien</b>:\n\n<i>Tip: Anda juga bisa langsung mengetik kalimat bebas, contoh "invoice PT Maju 10 kertas A4 @55000".</i>`
           );
+          return Response.json({ ok: true });
+        }
+
+        if (data === 'menu:open') {
+          await showMainMenu(chatId, user.fullName, user.role);
           return Response.json({ ok: true });
         }
 
@@ -1316,6 +1321,54 @@ async function handleAiMessage(
       await handleUnpaidQuery(db, chatId, data.keyword || undefined);
       return;
 
+    case 'check_product_price': {
+      const info = await db.checkProductPrice(data.productName);
+      if (!info) {
+        await sendMessage(chatId, `⚠️ Barang <b>${esc(data.productName)}</b> tidak ditemukan di master barang.`);
+        return;
+      }
+      const histText =
+        info.history.length > 0
+          ? '\n\n<b>Riwayat Perubahan Harga (Maks. 5):</b>\n' +
+            info.history
+              .map(
+                (h, i) =>
+                  `${i + 1}. ${new Date(h.createdAt).toLocaleDateString('id-ID')} (${esc(h.source)}): Modal ${fmtRp(h.oldBuyPrice)} → <b>${fmtRp(h.newBuyPrice)}</b> | Jual ${fmtRp(h.oldSellPrice)} → <b>${fmtRp(h.newSellPrice)}</b>`
+              )
+              .join('\n')
+          : '\n\n<i>Belum ada riwayat perubahan harga.</i>';
+      await sendMessage(
+        chatId,
+        `🏷️ <b>Info Harga Barang</b>\nNama: <b>${esc(info.name)}</b> (${esc(info.unit)})\nStok: <b>${info.stockQty}</b>\nHarga Modal: <b>${fmtRp(info.buyPrice)}</b>\nHarga Jual: <b>${fmtRp(info.sellPrice)}</b>${histText}`
+      );
+      return;
+    }
+
+    case 'record_purchase': {
+      const lines = [
+        `🛒 <b>Catat Pembelian Barang</b>`,
+        `Barang: <b>${esc(data.productName)}</b>`,
+        `Qty: <b>${data.qty} ${esc(data.unit || 'PCS')}</b>`,
+        `Harga Beli Satuan: <b>${fmtRp(data.buyPrice || 0)}</b>`,
+        `Total Beli: <b>${fmtRp((data.qty || 1) * (data.buyPrice || 0))}</b>`,
+        data.supplierName ? `Supplier: ${esc(data.supplierName)}` : '',
+        `Tanggal: ${data.purchaseDate || 'hari ini'}`,
+      ].filter(Boolean);
+      await askConfirmation(db, chatId, user, intent, data, lines.join('\n'));
+      return;
+    }
+
+    case 'update_product_price': {
+      const lines = [
+        `💲 <b>Update Harga Barang</b>`,
+        `Barang: <b>${esc(data.productName)}</b>`,
+        data.buyPrice != null ? `Harga Modal Baru: <b>${fmtRp(data.buyPrice)}</b>` : '',
+        data.sellPrice != null ? `Harga Jual Baru: <b>${fmtRp(data.sellPrice)}</b>` : '',
+      ].filter(Boolean);
+      await askConfirmation(db, chatId, user, intent, data, lines.join('\n'));
+      return;
+    }
+
     case 'delete_doc': {
       if (user.role === 'staff') {
         await sendMessage(chatId, '⛔ Hanya peran <b>Owner</b> atau <b>Finance</b> yang dapat menghapus dokumen.');
@@ -1559,6 +1612,26 @@ async function executePending(
           stockQty: d.stockQty,
         });
         return `✅ Barang <b>${esc(d.name)}</b> ditambahkan ke master barang.`;
+      case 'record_purchase': {
+        const res = await db.recordPurchase({
+          productName: d.productName,
+          qty: d.qty,
+          unit: d.unit,
+          buyPrice: d.buyPrice,
+          supplierName: d.supplierName,
+          purchaseDate: d.purchaseDate,
+          notes: d.notes,
+        });
+        return `✅ Pembelian <b>${esc(res.productName)}</b> (${d.qty} ${esc(d.unit || 'PCS')}) tercatat. Stok kini: <b>${res.newStock}</b>.`;
+      }
+      case 'update_product_price': {
+        const res = await db.updateProductPrice({
+          productName: d.productName,
+          buyPrice: d.buyPrice,
+          sellPrice: d.sellPrice,
+        });
+        return `✅ Harga <b>${esc(res.name)}</b> diperbarui (Modal: <b>${fmtRp(res.buyPrice)}</b> | Jual: <b>${fmtRp(res.sellPrice)}</b>) &amp; tercatat ke riwayat harga.`;
+      }
       case 'create_user': {
         if (user.role !== 'owner') return '⛔ Hanya Owner yang dapat menambahkan user baru.';
         const created = await db.createPendingBotUser({
