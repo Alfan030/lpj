@@ -312,12 +312,13 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   deleteClient: async (id) => {
-    const { error } = await supabase
-      .from('clients')
-      .delete()
-      .eq('id', Number(id));
-
-    if (error) throw error;
+    const res = await fetch(`/api/clients/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || 'Gagal menghapus klien.');
+    }
 
     set((state) => ({
       clients: state.clients.filter((c) => String(c.id) !== String(id)),

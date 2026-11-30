@@ -7,6 +7,7 @@ import {
   sendChatAction,
   sendMessage,
   sendPreviewImage,
+  syncBotMenuCommands,
   verifyWebhookSecret,
   type InlineButton,
 } from '@/lib/telegramApi';
@@ -27,6 +28,7 @@ import { toSmartTitleCase, toUpperCode, formatItemDescription } from '@/lib/text
 import { getAdminClient } from '@/lib/supabase-admin';
 import { lookupClientByName } from '@/lib/clientLookup';
 import { terbilangRupiah } from '@/lib/terbilang';
+import { executeOwnerTool, isOwnerEligible, runOwnerAiAgent } from '@/lib/ownerAiAgent';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -103,6 +105,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
           );
           if (activated) {
             existingUser = activated;
+            await syncBotMenuCommands(chatId, existingUser.role);
             await db.upsertSession(chatId, existingUser.id, 'idle', 'start', {});
             await sendMessage(
               chatId,
@@ -114,6 +117,7 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         }
 
         if (existingUser) {
+          await syncBotMenuCommands(chatId, existingUser.role);
           await db.upsertSession(chatId, existingUser.id, 'idle', 'start', {});
           await sendMessage(
             chatId,
@@ -208,6 +212,35 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 
         if (data === 'menu:main') {
           await showMainMenu(chatId, user.fullName, user.role);
+          return Response.json({ ok: true });
+        }
+
+        if (data === 'owner_confirm:yes' || data === 'owner_confirm:no') {
+          if (user.role !== 'owner') {
+            await sendMessage(chatId, '⛔ Hanya <b>Owner</b> yang dapat mengonfirmasi aksi ini.');
+            return Response.json({ ok: true });
+          }
+          const session = await db.getSession(chatId);
+          const pending = session?.draft_payload?.pendingOwnerConfirm;
+          await db.upsertSession(chatId, user.id, 'idle', 'start', {
+            chatHistory: session?.draft_payload?.chatHistory || [],
+            lastApprovedDocId: session?.draft_payload?.lastApprovedDocId,
+          });
+          if (data === 'owner_confirm:no' || !pending?.toolName) {
+            await sendMessage(chatId, '❌ Aksi dibatalkan.');
+            return Response.json({ ok: true });
+          }
+          const exec = await executeOwnerTool(pending.toolName, pending.args || {}, {
+            actor: { id: user.id, fullName: user.fullName, role: user.role, isActive: true },
+            channel: 'telegram',
+            skipConfirmationCheck: true,
+          });
+          await sendMessage(
+            chatId,
+            exec.ok
+              ? `✅ <b>Aksi berhasil dijalankan.</b>\n<code>${esc(JSON.stringify(exec.data))}</code>`
+              : `❌ <b>Gagal:</b> ${esc(exec.data?.error || 'Terjadi kesalahan.')}`
+          );
           return Response.json({ ok: true });
         }
 
@@ -536,8 +569,22 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       }
 
       if (normalizedCommand === '/menu') {
+        await syncBotMenuCommands(chatId, user.role);
         await db.upsertSession(chatId, user.id, 'idle', 'start', {});
         await showMainMenu(chatId, user.fullName, user.role);
+        return Response.json({ ok: true });
+      }
+
+      if (normalizedCommand === '/tambahuser') {
+        if (user.role !== 'owner') {
+          await sendMessage(chatId, '⛔ Hanya <b>Owner</b> yang dapat menambahkan user baru.');
+          return Response.json({ ok: true });
+        }
+        await db.upsertSession(chatId, user.id, 'add_user', 'await_identity', {});
+        await sendMessage(
+          chatId,
+          '👥 <b>Tambah User Baru</b>\n\nKirim format:\n<code>Nama Lengkap | @username atau No. HP</code>\n\nContoh:\n<code>Budi Santoso | @budi_lpj</code>\n<code>Rina | 081234567890</code>'
+        );
         return Response.json({ ok: true });
       }
 
@@ -1106,6 +1153,75 @@ async function handleAiMessage(
     | RenderDocPayload
     | undefined;
 
+  // AI Adaptif & Full-Access Khusus Owner aktif
+  if (isOwnerEligible({ role: user.role, isActive: true })) {
+    try {
+      const agentRes = await runOwnerAiAgent({
+        actor: { id: user.id, fullName: user.fullName, role: user.role, isActive: true },
+        channel: 'telegram',
+        message: text,
+        audio,
+        history,
+        model,
+        activeDraftId,
+        lastApprovedDocId: session?.draft_payload?.lastApprovedDocId,
+      });
+
+      const now = new Date().toISOString();
+      const nextHistory: ChatTurn[] = [
+        ...history,
+        { role: 'user' as const, text: text || '[Voice Note]', timestamp: now },
+        { role: 'assistant' as const, text: agentRes.reply, timestamp: now },
+      ].slice(-4);
+
+      if (agentRes.pendingConfirmation) {
+        await db.upsertSession(chatId, user.id, 'idle', 'await_owner_confirm', {
+          ...(session?.draft_payload || {}),
+          pendingOwnerConfirm: agentRes.pendingConfirmation,
+          chatHistory: nextHistory,
+        });
+        await sendMessage(chatId, agentRes.reply, [
+          [
+            { text: '✅ Ya, Jalankan', callback_data: 'owner_confirm:yes' },
+            { text: '❌ Batal', callback_data: 'owner_confirm:no' },
+          ],
+        ]);
+        return;
+      }
+
+      if (agentRes.draft) {
+        await db.upsertSession(chatId, user.id, `create_${agentRes.draft.docType}`, 'await_approval', {
+          ...(session?.draft_payload || {}),
+          docType: agentRes.draft.docType,
+          clientName: agentRes.draft.clientName,
+          draftId: agentRes.draft.id,
+          activeDraftId: agentRes.draft.id,
+          chatHistory: nextHistory,
+        });
+        await sendMessage(chatId, agentRes.reply, [
+          [{ text: '✅ Approve, Simpan & Kirim PDF + Excel', callback_data: `approve:${agentRes.draft.id}` }],
+          [{ text: '❌ Batal', callback_data: 'menu:main' }],
+        ]);
+        return;
+      }
+
+      await db.upsertSession(chatId, user.id, 'idle', 'start', {
+        ...(session?.draft_payload || {}),
+        chatHistory: nextHistory,
+      });
+      await sendMessage(chatId, agentRes.reply);
+      return;
+    } catch (err) {
+      console.error('Owner AI Agent error:', err);
+      await sendMessage(
+        chatId,
+        '⚠️ AI Owner sedang tidak dapat dihubungi. Coba lagi sebentar, atau gunakan menu di bawah.'
+      );
+      await showMainMenu(chatId, user.fullName, user.role);
+      return;
+    }
+  }
+
   let parsed;
   try {
     parsed = await parseUserIntent(text, {
@@ -1242,7 +1358,7 @@ async function handleAiMessage(
       await sendDraftPreview(db, chatId, user, {
         docType,
         clientName: data.clientName || currentDraft.clientName,
-        clientAddress: data.clientName ? undefined : currentDraft.clientAddress,
+        clientAddress: data.clientAddress || (data.clientName ? undefined : currentDraft.clientAddress),
         poNumber: data.poNumber || currentDraft.poNumber,
         poDate: data.poDate || currentDraft.poDate,
         items: mergedItems,
@@ -1264,7 +1380,7 @@ async function handleAiMessage(
         intent === 'create_invoice' ? 'invoice' : intent === 'create_penawaran' ? 'penawaran' : 'surat_jalan';
 
       let resolvedClientName = data.clientName || '';
-      let resolvedClientAddress: string | undefined;
+      let resolvedClientAddress: string | undefined = data.clientAddress || data.deliveryAddress || undefined;
       let resolvedPoNumber = data.poNumber;
       let resolvedPoDate = data.poDate;
       let resolvedItems: any[] = Array.isArray(data.items) ? data.items : [];
@@ -1278,7 +1394,7 @@ async function handleAiMessage(
         });
         if (src) {
           resolvedClientName = resolvedClientName || src.clientName;
-          resolvedClientAddress = src.clientAddress;
+          resolvedClientAddress = resolvedClientAddress || src.clientAddress;
           resolvedPoNumber = resolvedPoNumber || src.poNumber;
           resolvedPoDate = resolvedPoDate || src.poDate;
           if (resolvedItems.length === 0) {

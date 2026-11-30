@@ -67,9 +67,10 @@ export default function KlienPage() {
       try {
         await deleteClient(clientId);
         toast.success(`Klien "${name}" telah dihapus.`);
-      } catch {
+      } catch (err: any) {
         toast.error(
-          'Gagal menghapus klien. Pastikan seluruh dokumen terkait klien ini sudah dihapus terlebih dahulu.'
+          err?.message ||
+            'Gagal menghapus klien. Pastikan seluruh dokumen terkait klien ini sudah dihapus terlebih dahulu.'
         );
       } finally {
         setDeletingId(null);

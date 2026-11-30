@@ -293,6 +293,48 @@ export async function downloadTelegramFileAsBase64(
   };
 }
 
+export async function syncBotMenuCommands(chatId?: number, role?: string): Promise<void> {
+  const base = getApiBase();
+  if (!base) return;
+
+  const baseCommands = [
+    { command: 'menu', description: 'Menu utama LontarERP' },
+    { command: 'model', description: 'Pilih model AI Gemini' },
+  ];
+
+  const ownerCommands = [
+    ...baseCommands,
+    { command: 'tambahuser', description: 'Tambah user / owner baru' },
+  ];
+
+  try {
+    // 1. Scope default hanya 2 menu (/menu & /model)
+    await fetch(`${base}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commands: baseCommands,
+        scope: { type: 'default' },
+      }),
+    });
+
+    // 2. Scope chat spesifik per role
+    if (chatId) {
+      const normalizedRole = String(role || '').toLowerCase();
+      await fetch(`${base}/setMyCommands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          commands: normalizedRole === 'owner' ? ownerCommands : baseCommands,
+          scope: { type: 'chat', chat_id: chatId },
+        }),
+      });
+    }
+  } catch (err) {
+    console.error('Telegram syncBotMenuCommands error:', err);
+  }
+}
+
 export async function answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
   const base = getApiBase();
   if (!base) return;

@@ -8,6 +8,7 @@ import { DEFAULT_AI_MODEL } from '@/lib/aiModels';
 import { formatItemDescription } from '@/lib/textFormat';
 import { getAdminClient } from '@/lib/supabase-admin';
 import { normalizeRole, type CanonicalRole } from '@/lib/rbac';
+import { executeOwnerTool, isOwnerEligible, runOwnerAiAgent } from '@/lib/ownerAiAgent';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,7 +26,7 @@ const FINANCE_ONLY_INTENTS = new Set([
 
 async function resolveWebActor(
   req: NextRequest
-): Promise<{ id: string; fullName: string; role: CanonicalRole } | null> {
+): Promise<{ id: string; fullName: string; role: CanonicalRole; isActive: boolean } | null> {
   const pinRaw = req.cookies.get('lpj_auth_session')?.value;
   if (pinRaw) {
     try {
@@ -35,6 +36,7 @@ async function resolveWebActor(
           id: String(parsed.id || 'owner-session'),
           fullName: String(parsed.fullName || parsed.email),
           role: normalizeRole(parsed.role),
+          isActive: true,
         };
       }
     } catch {
@@ -73,6 +75,7 @@ async function resolveWebActor(
     id: user.id,
     fullName: String(prof?.full_name || user.user_metadata?.full_name || user.email || 'Web User'),
     role: normalizeRole(prof?.role || user.app_metadata?.role || 'owner'),
+    isActive: prof ? prof.is_active !== false : true,
   };
 }
 
@@ -144,14 +147,55 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       message?: string;
       history?: ChatTurn[];
+      confirmAction?: { toolName: string; args: Record<string, any> };
     };
+
+    if (body?.confirmAction) {
+      if (!isOwnerEligible(actor)) {
+        return NextResponse.json(
+          { error: 'Akses ditolak: hanya Owner aktif yang dapat mengeksekusi konfirmasi ini.' },
+          { status: 403 }
+        );
+      }
+      const exec = await executeOwnerTool(body.confirmAction.toolName, body.confirmAction.args || {}, {
+        actor,
+        channel: 'web',
+        skipConfirmationCheck: true,
+      });
+      return NextResponse.json({
+        ok: exec.ok,
+        reply: exec.ok
+          ? `✅ Aksi kritis berhasil dijalankan: ${JSON.stringify(exec.data)}`
+          : `❌ Gagal menjalankan aksi: ${exec.data?.error || 'Terjadi kesalahan.'}`,
+        draft: exec.draft,
+      });
+    }
+
     const message = String(body?.message || '').trim();
     if (!message) {
       return NextResponse.json({ error: 'Pesan tidak boleh kosong.' }, { status: 400 });
     }
 
-    const history = Array.isArray(body?.history) ? body.history.slice(-4) : [];
-    const parsed = await parseUserIntent(message, { model, history });
+    const history = Array.isArray(body?.history) ? body.history.slice(-6) : [];
+
+    // AI Adaptif & Full-Access Khusus Owner aktif
+    if (isOwnerEligible(actor)) {
+      const agentRes = await runOwnerAiAgent({
+        actor,
+        channel: 'web',
+        message,
+        history,
+        model,
+      });
+      return NextResponse.json({
+        ok: true,
+        reply: agentRes.reply,
+        draft: agentRes.draft,
+        pendingConfirmation: agentRes.pendingConfirmation,
+      });
+    }
+
+    const parsed = await parseUserIntent(message, { model, history: history.slice(-4) });
     const { intent, data } = parsed;
 
     if (FINANCE_ONLY_INTENTS.has(intent) && actor.role === 'staff') {
@@ -299,6 +343,7 @@ export async function POST(req: NextRequest) {
         const draft = await supabaseBotDb.createDraftDocument({
           docType,
           clientName: data.clientName,
+          clientAddress: data.clientAddress,
           poNumber: data.poNumber,
           poDate: data.poDate,
           items: data.items.map((it: any) => ({

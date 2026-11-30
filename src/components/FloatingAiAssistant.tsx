@@ -8,6 +8,12 @@ import { Input } from '@/components/ui/input';
 import { Download, FileSpreadsheet, Loader2, Minus, Paperclip, Send } from 'lucide-react';
 import { toast } from 'sonner';
 
+interface PendingConfirmation {
+  toolName: string;
+  args: Record<string, any>;
+  summaryText: string;
+}
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -19,6 +25,7 @@ interface ChatMessage {
     pdfUrl: string;
     excelUrl: string;
   };
+  pendingConfirmation?: PendingConfirmation;
 }
 
 export function FloatingAiAssistant() {
@@ -89,6 +96,58 @@ export function FloatingAiAssistant() {
           id: String(Date.now() + 1),
           role: 'assistant',
           text: json.reply || 'Selesai.',
+          timestamp: new Date().toISOString(),
+          draft: json.draft,
+          pendingConfirmation: json.pendingConfirmation,
+        },
+      ]);
+    } catch (err: any) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: String(Date.now() + 1),
+          role: 'assistant',
+          text: `Gagal: ${err?.message || 'Terjadi kesalahan.'}`,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleConfirmAction = async (msgId: string, confirm: PendingConfirmation | null) => {
+    if (sending) return;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, pendingConfirmation: undefined } : m))
+    );
+    if (!confirm) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: String(Date.now()),
+          role: 'assistant',
+          text: '❌ Aksi dibatalkan.',
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+      return;
+    }
+    setSending(true);
+    try {
+      const res = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmAction: { toolName: confirm.toolName, args: confirm.args } }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Gagal menjalankan aksi.');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: String(Date.now() + 1),
+          role: 'assistant',
+          text: json.reply || 'Aksi selesai.',
           timestamp: new Date().toISOString(),
           draft: json.draft,
         },
@@ -220,6 +279,29 @@ export function FloatingAiAssistant() {
             >
               {m.text}
             </div>
+            {m.pendingConfirmation && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 text-[11px] px-2.5"
+                  disabled={sending}
+                  onClick={() => handleConfirmAction(m.id, m.pendingConfirmation!)}
+                >
+                  ✅ Ya, Jalankan
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-[11px] px-2.5"
+                  disabled={sending}
+                  onClick={() => handleConfirmAction(m.id, null)}
+                >
+                  ❌ Batal
+                </Button>
+              </div>
+            )}
             {m.draft && (
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 <a

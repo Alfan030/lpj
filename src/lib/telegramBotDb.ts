@@ -390,15 +390,31 @@ export const supabaseBotDb: BotDbAdapter = {
       if (matched) {
         clientId = matched.id;
         resolvedClientName = matched.companyName || rawFormattedName;
-        if (matched.address && matched.address !== '-') {
+        if ((!matched.address || matched.address === '-') && clientAddress && clientAddress !== '-') {
+          await sb.from('clients').update({ alamat_lengkap: clientAddress }).eq('id', matched.id);
+        } else if ((!clientAddress || clientAddress === '-') && matched.address && matched.address !== '-') {
           clientAddress = matched.address;
         }
         if (matched.npwp) {
           clientNpwp = matched.npwp;
         }
+      } else if (rawFormattedName) {
+        const { data: insertedClient } = await sb
+          .from('clients')
+          .insert([
+            {
+              nama_perusahaan: rawFormattedName,
+              alamat_lengkap: clientAddress && clientAddress !== '-' ? clientAddress : '-',
+            },
+          ])
+          .select('id')
+          .single();
+        if (insertedClient?.id) {
+          clientId = Number(insertedClient.id);
+        }
       }
     } catch {
-      // Abaikan jika gagal mengambil detail klien
+      // Abaikan jika gagal mengambil/menyimpan detail klien
     }
 
     const poNumber = payload.poNumber ? toUpperCode(String(payload.poNumber)) : undefined;
