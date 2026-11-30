@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useStore, Product } from '@/store/useStore';
+import { useAuth } from '@/providers/AuthProvider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { normalizeProductName } from '@/lib/docNumbering';
@@ -17,6 +18,7 @@ interface ProductFormProps {
 }
 
 export function ProductForm({ onSuccess, initialData, onSwitchToEdit }: ProductFormProps) {
+  const { authUser } = useAuth();
   const products = useStore((state) => state.products);
   const addProduct = useStore((state) => state.addProduct);
   const updateProduct = useStore((state) => state.updateProduct);
@@ -81,6 +83,7 @@ export function ProductForm({ onSuccess, initialData, onSwitchToEdit }: ProductF
                 old_sell_price: Number(initialData.harga_jual) || 0,
                 new_sell_price: Number(payload.harga_jual) || 0,
                 source: 'web',
+                changed_by: authUser?.fullName || authUser?.email || 'Web User',
               },
             ]);
           } catch {

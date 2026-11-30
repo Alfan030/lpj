@@ -42,7 +42,14 @@ const esc = (s: unknown) =>
 
 type DocType = 'invoice' | 'surat_jalan' | 'penawaran';
 
-const FINANCE_INTENTS = new Set<AiIntent>(['record_payment', 'record_cash_tx', 'create_fixed_asset']);
+const FINANCE_INTENTS = new Set<AiIntent>([
+  'record_payment',
+  'record_cash_tx',
+  'create_fixed_asset',
+  'record_purchase',
+  'update_product_price',
+  'check_unpaid',
+]);
 
 const FISCAL_GROUP_LABEL: Record<string, string> = {
   kelompok_1: 'Kelompok 1 (4 th)',
@@ -235,8 +242,8 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         }
 
         if (data.startsWith('model:')) {
-          if (user.role === 'staff') {
-            await sendMessage(chatId, '⛔ Hanya peran <b>Owner</b> atau <b>Finance</b> yang dapat mengganti model AI.');
+          if (user.role !== 'owner') {
+            await sendMessage(chatId, '⛔ Hanya peran <b>Owner</b> yang dapat mengganti model AI.');
             return Response.json({ ok: true });
           }
           const modelId = data.slice('model:'.length);
@@ -271,6 +278,10 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
         }
 
         if (data === 'menu:unpaid') {
+          if (user.role === 'staff') {
+            await sendMessage(chatId, '⛔ Peran <b>Staff</b> tidak memiliki akses untuk melihat daftar piutang (/unpaid).');
+            return Response.json({ ok: true });
+          }
           await handleUnpaidQuery(db, chatId);
           return Response.json({ ok: true });
         }
@@ -531,6 +542,10 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       }
 
       if (normalizedCommand === '/model') {
+        if (user.role !== 'owner') {
+          await sendMessage(chatId, '⛔ Hanya peran <b>Owner</b> yang dapat mengganti model AI.');
+          return Response.json({ ok: true });
+        }
         const current = (await db.getAiModel()) || DEFAULT_AI_MODEL;
         await sendMessage(
           chatId,
@@ -543,6 +558,10 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
       }
 
       if (normalizedCommand === '/unpaid') {
+        if (user.role === 'staff') {
+          await sendMessage(chatId, '⛔ Peran <b>Staff</b> tidak memiliki akses ke daftar piutang (/unpaid).');
+          return Response.json({ ok: true });
+        }
         const keyword = rawText.slice(firstToken.length).trim();
         await handleUnpaidQuery(db, chatId, keyword || undefined);
         return Response.json({ ok: true });
@@ -1621,6 +1640,7 @@ async function executePending(
           supplierName: d.supplierName,
           purchaseDate: d.purchaseDate,
           notes: d.notes,
+          createdBy: user.fullName,
         });
         return `✅ Pembelian <b>${esc(res.productName)}</b> (${d.qty} ${esc(d.unit || 'PCS')}) tercatat. Stok kini: <b>${res.newStock}</b>.`;
       }
@@ -1629,6 +1649,7 @@ async function executePending(
           productName: d.productName,
           buyPrice: d.buyPrice,
           sellPrice: d.sellPrice,
+          changedBy: user.fullName,
         });
         return `✅ Harga <b>${esc(res.name)}</b> diperbarui (Modal: <b>${fmtRp(res.buyPrice)}</b> | Jual: <b>${fmtRp(res.sellPrice)}</b>) &amp; tercatat ke riwayat harga.`;
       }
@@ -1641,7 +1662,10 @@ async function executePending(
           role: d.role,
         });
         const link = `https://t.me/doklpj_bot?start=act_${created.activationToken}`;
-        return `✅ User <b>${esc(d.fullName)}</b> (${String(d.role).toUpperCase()}) berhasil didaftarkan.\n\n🔗 Kirim link aktivasi 1-klik ini ke user tersebut:\n${link}`;
+        const webCreds = created.webEmail
+          ? `\n\n🌐 <b>Login Web LontarERP:</b>\nEmail: <code>${esc(created.webEmail)}</code>\nPassword Awal: <code>${esc(created.webPassword)}</code>`
+          : '';
+        return `✅ User <b>${esc(d.fullName)}</b> (${String(d.role).toUpperCase()}) berhasil didaftarkan.${webCreds}\n\n🔗 Kirim link aktivasi Bot 1-klik ini ke user tersebut:\n${link}`;
       }
       default:
         return '⚠️ Jenis data tidak dikenali.';

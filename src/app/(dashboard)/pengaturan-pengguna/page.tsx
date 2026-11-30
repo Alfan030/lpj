@@ -15,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Loader2, UserCog, AlertCircle, RefreshCw, UserPlus, Check, Send } from 'lucide-react';
+import { Loader2, UserCog, AlertCircle, RefreshCw, UserPlus, Check, Send, KeyRound, Power } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 interface UserData {
@@ -42,9 +42,17 @@ export default function PengaturanPenggunaPage() {
   const [inviteForm, setInviteForm] = useState({
     fullName: '',
     email: '',
+    password: '',
     role: 'finance' as 'owner' | 'finance' | 'staff',
+    telegramUsername: '',
+    phoneNumber: '',
     telegramChatId: '',
   });
+  const [resetTarget, setResetTarget] = useState<UserData | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [resettingPw, setResettingPw] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [lastActivationLink, setLastActivationLink] = useState<string | null>(null);
   const router = useRouter();
 
   const isOwner =
@@ -140,25 +148,69 @@ export default function PengaturanPenggunaPage() {
     const loadingToast = toast.loading('Memperbarui peran akses...');
     try {
       const dbRole = newRole === 'admin' ? 'owner' : newRole;
-      const { error: upErr } = await supabase
-        .from('user_profiles')
-        .update({ role: dbRole })
-        .eq('id', userId);
-      if (upErr) throw upErr;
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      await assignRole(
-        userId,
-        newRole === 'owner' || newRole === 'admin' ? 'admin' : 'finance',
-        session?.access_token
-      );
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, action: 'update_role', role: dbRole }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Gagal mengubah peran.');
 
       setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)));
       toast.success('Hak akses pengguna diperbarui.', { id: loadingToast });
     } catch (err: any) {
       toast.error('Gagal mengubah peran: ' + err.message, { id: loadingToast });
+    }
+  };
+
+  const handleToggleActive = async (u: UserData) => {
+    const nextActive = u.is_active === false;
+    setTogglingId(u.id);
+    try {
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: u.id, action: 'toggle_active', isActive: nextActive }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Gagal mengubah status akun.');
+      setUsers((prev) =>
+        prev.map((row) => (row.id === u.id ? { ...row, is_active: nextActive } : row))
+      );
+      toast.success(nextActive ? 'Akun diaktifkan.' : 'Akun dinonaktifkan.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mengubah status akun.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget || newPassword.trim().length < 6) {
+      toast.error('Password baru minimal 6 karakter.');
+      return;
+    }
+    setResettingPw(true);
+    try {
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: resetTarget.id,
+          action: 'reset_password',
+          newPassword: newPassword.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Gagal mereset password.');
+      toast.success(`Password untuk ${resetTarget.full_name || resetTarget.email} diperbarui.`);
+      setResetTarget(null);
+      setNewPassword('');
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mereset password.');
+    } finally {
+      setResettingPw(false);
     }
   };
 
@@ -212,6 +264,10 @@ export default function PengaturanPenggunaPage() {
       toast.error('Nama lengkap dan email/username wajib diisi.');
       return;
     }
+    if (inviteForm.password.trim().length < 6) {
+      toast.error('Password awal minimal 6 karakter.');
+      return;
+    }
 
     const rawChat = inviteForm.telegramChatId.trim();
     const parsedChatId = rawChat ? Number(rawChat) : null;
@@ -222,48 +278,47 @@ export default function PengaturanPenggunaPage() {
 
     setInviting(true);
     try {
-      const normalizedEmail = inviteForm.email.includes('@')
-        ? inviteForm.email.trim().toLowerCase()
-        : `${inviteForm.email.trim().toLowerCase()}@lpj.co.id`;
-
-      const newId = crypto.randomUUID();
-      const { error: insertErr } = await supabase.from('user_profiles').insert([
-        {
-          id: newId,
-          email: normalizedEmail,
-          full_name: inviteForm.fullName.trim(),
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: inviteForm.fullName.trim(),
+          email: inviteForm.email.trim(),
+          password: inviteForm.password.trim(),
           role: inviteForm.role,
-          is_active: true,
-          telegram_chat_id: parsedChatId,
-        },
-      ]);
+          telegramUsername: inviteForm.telegramUsername.trim() || undefined,
+          phoneNumber: inviteForm.phoneNumber.trim() || undefined,
+          telegramChatId: parsedChatId,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Gagal membuat pengguna.');
 
-      const newUserRow: UserData = {
-        id: newId,
-        email: normalizedEmail,
-        full_name: inviteForm.fullName.trim(),
-        telegram_chat_id: parsedChatId,
-        created_at: new Date().toISOString(),
-        role: inviteForm.role,
-      };
-
-      setUsers((prev) => [newUserRow, ...prev]);
+      const created = json.user as UserData;
+      setUsers((prev) => [created, ...prev]);
       setChatIdDrafts((prev) => ({
         ...prev,
-        [newId]: parsedChatId ? String(parsedChatId) : '',
+        [created.id]: created.telegram_chat_id ? String(created.telegram_chat_id) : '',
       }));
-
-      if (insertErr) {
-        toast.success(`Pengguna ${inviteForm.fullName} ditambahkan ke daftar akses.`);
-      } else {
-        toast.success(
-          `Undangan dan hak akses ${inviteForm.fullName} (${inviteForm.role}) berhasil disimpan.`
-        );
+      if (json.activationLink) {
+        setLastActivationLink(json.activationLink);
       }
-      setInviteForm({ fullName: '', email: '', role: 'finance', telegramChatId: '' });
+
+      toast.success(
+        `Akun Web + Bot untuk ${created.full_name} (${created.role}) berhasil dibuat.`
+      );
+      setInviteForm({
+        fullName: '',
+        email: '',
+        password: '',
+        role: 'finance',
+        telegramUsername: '',
+        phoneNumber: '',
+        telegramChatId: '',
+      });
       setInviteOpen(false);
     } catch (err: any) {
-      toast.error('Gagal mengundang pengguna: ' + err.message);
+      toast.error('Gagal membuat pengguna: ' + err.message);
     } finally {
       setInviting(false);
     }
@@ -316,13 +371,27 @@ export default function PengaturanPenggunaPage() {
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="invite-email" className="block text-sm font-medium text-foreground">
-                  Email atau Username <span className="text-destructive">*</span>
+                  Email atau Username Login Web <span className="text-destructive">*</span>
                 </label>
                 <Input
                   id="invite-email"
                   value={inviteForm.email}
                   onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
                   placeholder="Misal: budi@lpj.co.id atau budi"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="invite-password" className="block text-sm font-medium text-foreground">
+                  Password Awal Web <span className="text-destructive">*</span>
+                </label>
+                <Input
+                  id="invite-password"
+                  type="password"
+                  minLength={6}
+                  value={inviteForm.password}
+                  onChange={(e) => setInviteForm({ ...inviteForm, password: e.target.value })}
+                  placeholder="Minimal 6 karakter"
                   required
                 />
               </div>
@@ -345,6 +414,30 @@ export default function PengaturanPenggunaPage() {
                   <option value="staff">Staff (Operasional &amp; Surat Jalan)</option>
                   <option value="owner">Owner / Super Admin</option>
                 </select>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="invite-tg-user" className="block text-sm font-medium text-foreground">
+                    @Username Telegram
+                  </label>
+                  <Input
+                    id="invite-tg-user"
+                    value={inviteForm.telegramUsername}
+                    onChange={(e) => setInviteForm({ ...inviteForm, telegramUsername: e.target.value })}
+                    placeholder="@budi_lpj"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="invite-tg-phone" className="block text-sm font-medium text-foreground">
+                    No. HP Bot
+                  </label>
+                  <Input
+                    id="invite-tg-phone"
+                    value={inviteForm.phoneNumber}
+                    onChange={(e) => setInviteForm({ ...inviteForm, phoneNumber: e.target.value })}
+                    placeholder="081234567890"
+                  />
+                </div>
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="invite-tg-id" className="block text-sm font-medium text-foreground">
@@ -372,6 +465,26 @@ export default function PengaturanPenggunaPage() {
           </DialogContent>
         </Dialog>
       </div>
+
+      {lastActivationLink && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div>
+            <p className="font-semibold text-foreground">Link Aktivasi 1-Klik Bot Telegram:</p>
+            <code className="font-mono text-primary break-all">{lastActivationLink}</code>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              navigator.clipboard?.writeText(lastActivationLink);
+              toast.success('Link aktivasi disalin.');
+            }}
+          >
+            Salin Link
+          </Button>
+        </div>
+      )}
 
       {error && (
         <div
@@ -427,12 +540,13 @@ export default function PengaturanPenggunaPage() {
                   <TableHead>Telegram Chat ID (Whitelist Bot)</TableHead>
                   <TableHead>Status Koneksi</TableHead>
                   <TableHead className="w-[210px]">Hak Akses (RBAC)</TableHead>
+                  <TableHead className="w-[150px] text-right">Aksi</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {users.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-12 text-muted-foreground">
+                    <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">
                       Belum ada pengguna terdaftar. Gunakan tombol Tambah / Undang Pengguna di atas.
                     </TableCell>
                   </TableRow>
@@ -534,6 +648,38 @@ export default function PengaturanPenggunaPage() {
                             </SelectContent>
                           </Select>
                         </TableCell>
+                        <TableCell className="text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="outline"
+                              title="Reset Password"
+                              aria-label={`Reset password ${cleanName}`}
+                              onClick={() => {
+                                setResetTarget(u);
+                                setNewPassword('');
+                              }}
+                            >
+                              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant={u.is_active === false ? 'default' : 'outline'}
+                              title={u.is_active === false ? 'Aktifkan Akun' : 'Nonaktifkan Akun'}
+                              aria-label={`${u.is_active === false ? 'Aktifkan' : 'Nonaktifkan'} ${cleanName}`}
+                              disabled={togglingId === u.id}
+                              onClick={() => handleToggleActive(u)}
+                            >
+                              {togglingId === u.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Power className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                            </Button>
+                          </div>
+                        </TableCell>
                       </TableRow>
                     );
                   })
@@ -543,6 +689,41 @@ export default function PengaturanPenggunaPage() {
           </div>
         )}
       </section>
+
+      <Dialog open={Boolean(resetTarget)} onOpenChange={(open) => !open && setResetTarget(null)}>
+        <DialogContent className="sm:max-w-[400px] rounded-xl p-6">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-foreground">
+              Reset Password - {resetTarget?.full_name || resetTarget?.email}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleResetPassword} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <label htmlFor="reset-pw-input" className="block text-sm font-medium text-foreground">
+                Password Baru (Minimal 6 karakter)
+              </label>
+              <Input
+                id="reset-pw-input"
+                type="password"
+                minLength={6}
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Masukkan password baru"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setResetTarget(null)}>
+                Batal
+              </Button>
+              <Button type="submit" disabled={resettingPw}>
+                {resettingPw && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                Simpan Password
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

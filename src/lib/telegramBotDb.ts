@@ -51,6 +51,7 @@ export interface BotDbAdapter {
     supplierName?: string;
     purchaseDate?: string;
     notes?: string;
+    createdBy?: string;
   }): Promise<{ productName: string; newStock: number }>;
   checkProductPrice(productName: string): Promise<{
     id: number;
@@ -72,6 +73,7 @@ export interface BotDbAdapter {
     productName: string;
     buyPrice?: number;
     sellPrice?: number;
+    changedBy?: string;
   }): Promise<{ name: string; buyPrice: number; sellPrice: number }>;
   hasActiveOwner(): Promise<boolean>;
   createPendingBotUser(p: {
@@ -79,7 +81,7 @@ export interface BotDbAdapter {
     telegramUsername?: string;
     phoneNumber?: string;
     role: 'owner' | 'finance' | 'staff';
-  }): Promise<{ id: string; activationToken: string }>;
+  }): Promise<{ id: string; activationToken: string; webEmail?: string; webPassword?: string }>;
   activateUserByTokenOrUsername(chatId: number, token?: string, username?: string): Promise<BotDbUser | null>;
   activateUserByPhone(chatId: number, phone: string): Promise<BotDbUser | null>;
 }
@@ -1099,6 +1101,7 @@ export const supabaseBotDb: BotDbAdapter = {
               old_sell_price: Number(existing.harga_jual) || 0,
               new_sell_price: Number(existing.harga_jual) || 0,
               source: 'purchase',
+              changed_by: p.createdBy || 'Bot Telegram',
             },
           ]);
         } catch {
@@ -1136,6 +1139,7 @@ export const supabaseBotDb: BotDbAdapter = {
           purchase_date: p.purchaseDate || todayIso(),
           notes: p.notes ? toSmartTitleCase(p.notes) : null,
           source_channel: 'telegram',
+          created_by: p.createdBy || 'Bot Telegram',
         },
       ]);
     } catch {
@@ -1228,6 +1232,7 @@ export const supabaseBotDb: BotDbAdapter = {
             old_sell_price: oldSell,
             new_sell_price: nextSell,
             source: 'telegram',
+            changed_by: p.changedBy || 'Bot Telegram',
           },
         ]);
       } catch {
@@ -1259,27 +1264,56 @@ export const supabaseBotDb: BotDbAdapter = {
 
   async createPendingBotUser(p) {
     const sb = getBotSupabaseClient();
-    const id = crypto.randomUUID();
+    const admin = getAdminClient();
+    let id = crypto.randomUUID();
     const activationToken = newActivationToken();
     const username = p.telegramUsername ? normalizeTelegramUsername(p.telegramUsername) : null;
     const phone = p.phoneNumber ? normalizePhone(p.phoneNumber) : null;
-    const emailSlug = username || phone || id.slice(0, 8);
+    const nameSlug = p.fullName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '.')
+      .replace(/^\.+|\.+$/g, '')
+      .slice(0, 18);
+    const emailSlug = username || nameSlug || phone || id.slice(0, 8);
+    const webEmail = `${emailSlug}@lpj.co.id`.toLowerCase();
+    const webPassword = `Lpj${crypto.randomUUID().replace(/-/g, '').slice(0, 7)}`;
 
-    const { error } = await sb.from('user_profiles').insert([
-      {
-        id,
-        email: `tg_${emailSlug}@lpj.co.id`.toLowerCase(),
-        full_name: toSmartTitleCase(p.fullName),
-        role: p.role,
-        is_active: true,
-        telegram_chat_id: null,
-        telegram_username: username,
-        phone_number: phone,
-        activation_token: activationToken,
-      },
-    ]);
+    if (admin) {
+      try {
+        const { data: authRes, error: authErr } = await admin.auth.admin.createUser({
+          email: webEmail,
+          password: webPassword,
+          email_confirm: true,
+          user_metadata: { full_name: toSmartTitleCase(p.fullName) },
+          app_metadata: { role: p.role },
+        });
+        if (!authErr && authRes?.user?.id) {
+          id = authRes.user.id;
+        }
+      } catch {
+        // Lanjutkan menyimpan user_profiles meski Auth gagal
+      }
+    }
+
+    const { error } = await sb.from('user_profiles').upsert(
+      [
+        {
+          id,
+          email: webEmail,
+          full_name: toSmartTitleCase(p.fullName),
+          role: p.role,
+          is_active: true,
+          telegram_chat_id: null,
+          telegram_username: username,
+          phone_number: phone,
+          activation_token: activationToken,
+        },
+      ],
+      { onConflict: 'email' }
+    );
     if (error) throw new Error(`Gagal menyimpan user baru: ${error.message}`);
-    return { id, activationToken };
+    return { id, activationToken, webEmail, webPassword };
   },
 
   async activateUserByTokenOrUsername(chatId: number, token?: string, username?: string) {

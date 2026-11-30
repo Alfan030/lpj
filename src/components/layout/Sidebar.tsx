@@ -25,12 +25,12 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/providers/AuthProvider';
 import { useStore } from '@/store/useStore';
 import { Button } from '@/components/ui/button';
+import { canAccessWebRoute, normalizeRole } from '@/lib/rbac';
 
 interface NavItem {
   name: string;
   href: string;
   icon: LucideIcon;
-  role?: 'admin' | 'finance';
 }
 
 interface NavGroup {
@@ -51,31 +51,32 @@ const navGroups: NavGroup[] = [
   {
     label: 'Dokumen Transaksi',
     items: [
-      { name: 'Invoice', href: '/invoice', icon: FileText, role: 'admin' },
-      { name: 'Surat Jalan', href: '/surat-jalan', icon: Truck, role: 'admin' },
-      { name: 'Surat Penawaran', href: '/surat-penawaran', icon: FileCheck2, role: 'admin' },
+      { name: 'Invoice', href: '/invoice', icon: FileText },
+      { name: 'Surat Jalan', href: '/surat-jalan', icon: Truck },
+      { name: 'Surat Penawaran', href: '/surat-penawaran', icon: FileCheck2 },
       { name: 'Arsip Dokumen', href: '/arsip', icon: Archive },
     ],
   },
   {
     label: 'Master Data',
     items: [
-      { name: 'Barang & Jasa', href: '/barang', icon: Package, role: 'admin' },
-      { name: 'Database Klien', href: '/klien', icon: Building2, role: 'admin' },
+      { name: 'Barang & Jasa', href: '/barang', icon: Package },
+      { name: 'Database Klien', href: '/klien', icon: Building2 },
     ],
   },
   {
     label: 'Sistem',
     items: [
-      { name: 'Pengaturan Kop & TTD', href: '/pengaturan', icon: Settings, role: 'admin' },
-      { name: 'Kelola Akun', href: '/pengaturan-pengguna', icon: UserCog, role: 'admin' },
+      { name: 'Pengaturan Kop & TTD', href: '/pengaturan', icon: Settings },
+      { name: 'Kelola Akun', href: '/pengaturan-pengguna', icon: UserCog },
     ],
   },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { role } = useAuth();
+  const { role, authUser } = useAuth();
+  const canonicalRole = normalizeRole(authUser?.role || role);
   const fetchKopUrl = useStore((state) => state.fetchKopUrl);
   const fetchTtdUrl = useStore((state) => state.fetchTtdUrl);
   const isMobileMenuOpen = useStore((state) => state.isMobileMenuOpen);
@@ -102,10 +103,7 @@ export function Sidebar() {
   const visibleGroups = navGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => {
-        if (role === 'admin') return true;
-        return !item.role || item.role === role;
-      }),
+      items: group.items.filter((item) => canAccessWebRoute(canonicalRole, item.href)),
     }))
     .filter((group) => group.items.length > 0);
 

@@ -6,38 +6,80 @@ import { supabaseBotDb } from '@/lib/telegramBotDb';
 import { calculateInvoice } from '@/lib/invoiceCalculator';
 import { DEFAULT_AI_MODEL } from '@/lib/aiModels';
 import { formatItemDescription } from '@/lib/textFormat';
+import { getAdminClient } from '@/lib/supabase-admin';
+import { normalizeRole, type CanonicalRole } from '@/lib/rbac';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const fmtRp = (n: number) => `Rp${Math.round(n || 0).toLocaleString('id-ID')}`;
 
-async function isWebAuthorized(req: NextRequest): Promise<boolean> {
-  if (req.cookies.get('lpj_auth_session')?.value) return true;
+const FINANCE_ONLY_INTENTS = new Set([
+  'check_unpaid',
+  'record_purchase',
+  'update_product_price',
+  'record_cash_tx',
+  'record_payment',
+  'create_fixed_asset',
+]);
+
+async function resolveWebActor(
+  req: NextRequest
+): Promise<{ id: string; fullName: string; role: CanonicalRole } | null> {
+  const pinRaw = req.cookies.get('lpj_auth_session')?.value;
+  if (pinRaw) {
+    try {
+      const parsed = JSON.parse(decodeURIComponent(pinRaw));
+      if (parsed?.email) {
+        return {
+          id: String(parsed.id || 'owner-session'),
+          fullName: String(parsed.fullName || parsed.email),
+          role: normalizeRole(parsed.role),
+        };
+      }
+    } catch {
+      // Ignore
+    }
+  }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey =
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!supabaseUrl || !supabaseKey) return null;
 
-  if (supabaseUrl && supabaseKey) {
-    const sb = createServerClient(supabaseUrl, supabaseKey, {
-      cookies: {
-        getAll() {
-          return req.cookies.getAll();
-        },
-        setAll() {},
+  const sb = createServerClient(supabaseUrl, supabaseKey, {
+    cookies: {
+      getAll() {
+        return req.cookies.getAll();
       },
-    });
-    const { data } = await sb.auth.getClaims();
-    if (data?.claims) return true;
-  }
-  return false;
+      setAll() {},
+    },
+  });
+  const { data } = await sb.auth.getUser();
+  const user = data?.user;
+  if (!user) return null;
+
+  const admin = getAdminClient();
+  const reader = admin || sb;
+  const { data: prof } = await reader
+    .from('user_profiles')
+    .select('full_name, role, is_active')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (prof && prof.is_active === false) return null;
+  return {
+    id: user.id,
+    fullName: String(prof?.full_name || user.user_metadata?.full_name || user.email || 'Web User'),
+    role: normalizeRole(prof?.role || user.app_metadata?.role || 'owner'),
+  };
 }
 
 export async function POST(req: NextRequest) {
   try {
-    if (!(await isWebAuthorized(req))) {
+    const actor = await resolveWebActor(req);
+    if (!actor) {
       return NextResponse.json({ error: 'Tidak terautentikasi.' }, { status: 401 });
     }
 
@@ -77,6 +119,7 @@ export async function POST(req: NextRequest) {
             unitPrice: it.unitPrice,
           })),
           ...calc,
+          createdBy: actor.fullName,
           sourceChannel: 'web_ai',
         });
 
@@ -110,6 +153,19 @@ export async function POST(req: NextRequest) {
     const history = Array.isArray(body?.history) ? body.history.slice(-4) : [];
     const parsed = await parseUserIntent(message, { model, history });
     const { intent, data } = parsed;
+
+    if (FINANCE_ONLY_INTENTS.has(intent) && actor.role === 'staff') {
+      return NextResponse.json(
+        { error: 'Akses ditolak: peran Staff tidak memiliki izin untuk aksi keuangan/pembelian/ubah harga.' },
+        { status: 403 }
+      );
+    }
+    if (intent === 'create_user' && actor.role !== 'owner') {
+      return NextResponse.json(
+        { error: 'Akses ditolak: hanya Owner yang dapat menambahkan pengguna baru.' },
+        { status: 403 }
+      );
+    }
 
     switch (intent) {
       case 'clarify':
@@ -161,6 +217,7 @@ export async function POST(req: NextRequest) {
           supplierName: data.supplierName,
           purchaseDate: data.purchaseDate,
           notes: data.notes,
+          createdBy: actor.fullName,
         });
         return NextResponse.json({
           ok: true,
@@ -173,6 +230,7 @@ export async function POST(req: NextRequest) {
           productName: data.productName,
           buyPrice: data.buyPrice,
           sellPrice: data.sellPrice,
+          changedBy: actor.fullName,
         });
         return NextResponse.json({
           ok: true,
@@ -250,6 +308,7 @@ export async function POST(req: NextRequest) {
             unitPrice: docType === 'surat_jalan' ? 0 : Number(it.unitPrice) || 0,
           })),
           ...calc,
+          createdBy: actor.fullName,
           sourceChannel: 'web_ai',
         });
         return NextResponse.json({

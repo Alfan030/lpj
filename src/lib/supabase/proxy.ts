@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { canAccessWebRoute, normalizeRole, type CanonicalRole } from '@/lib/rbac';
 
 function copyCookiesAndCacheHeaders(source: NextResponse, target: NextResponse) {
   source.cookies.getAll().forEach((cookie) => {
@@ -69,10 +70,45 @@ export async function updateSession(request: NextRequest) {
     hasSupabaseClaims = Boolean(data?.claims);
   }
 
-  const hasVerifiedPinSession = Boolean(
-    request.cookies.get('lpj_auth_session')?.value
-  );
+  const pinCookieRaw = request.cookies.get('lpj_auth_session')?.value;
+  const hasVerifiedPinSession = Boolean(pinCookieRaw);
   const isAuthenticated = hasSupabaseClaims || hasVerifiedPinSession;
+
+  let resolvedRole: CanonicalRole = 'owner';
+  if (pinCookieRaw) {
+    try {
+      const parsed = JSON.parse(decodeURIComponent(pinCookieRaw));
+      if (parsed?.role) resolvedRole = normalizeRole(parsed.role);
+    } catch {
+      // Ignore
+    }
+  } else if (hasSupabaseClaims && supabaseUrl && supabaseKey) {
+    try {
+      const supabase = createServerClient(supabaseUrl, supabaseKey, {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll() {},
+        },
+      });
+      const { data: userData } = await supabase.auth.getUser();
+      if (userData?.user?.id) {
+        const { data: prof } = await supabase
+          .from('user_profiles')
+          .select('role')
+          .eq('id', userData.user.id)
+          .maybeSingle();
+        if (prof?.role) {
+          resolvedRole = normalizeRole(prof.role);
+        } else if (userData.user.app_metadata?.role) {
+          resolvedRole = normalizeRole(userData.user.app_metadata.role);
+        }
+      }
+    } catch {
+      // Fallback ke owner bila profil belum dimigrasi
+    }
+  }
 
   const isPublicRoute =
     pathname.startsWith('/login') ||
@@ -109,6 +145,31 @@ export async function updateSession(request: NextRequest) {
       supabaseResponse,
       NextResponse.redirect(homeUrl)
     );
+  }
+
+  // Penegakan RBAC URL & API terlarang di server
+  if (isAuthenticated && pathname.startsWith('/api/users') && resolvedRole !== 'owner') {
+    return copyCookiesAndCacheHeaders(
+      supabaseResponse,
+      NextResponse.json({ error: 'Akses ditolak (403 Forbidden).' }, { status: 403 })
+    );
+  }
+  if (isAuthenticated && pathname.startsWith('/api/ocr-faktur') && resolvedRole === 'staff') {
+    return copyCookiesAndCacheHeaders(
+      supabaseResponse,
+      NextResponse.json({ error: 'Akses ditolak (403 Forbidden).' }, { status: 403 })
+    );
+  }
+  if (
+    isAuthenticated &&
+    !pathname.startsWith('/api/') &&
+    !pathname.startsWith('/login') &&
+    !pathname.startsWith('/auth') &&
+    !canAccessWebRoute(resolvedRole, pathname)
+  ) {
+    const homeUrl = request.nextUrl.clone();
+    homeUrl.pathname = '/';
+    return copyCookiesAndCacheHeaders(supabaseResponse, NextResponse.redirect(homeUrl));
   }
 
   return supabaseResponse;

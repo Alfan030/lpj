@@ -39,7 +39,8 @@ import { supabase } from '@/lib/supabase';
 import { normalizeProductName } from '@/lib/docNumbering';
 
 export default function BarangPage() {
-  const { role } = useAuth();
+  const { role, authUser } = useAuth();
+  const canEditBarang = role === 'admin' || role === 'finance';
   const products = useStore((state) => state.products);
   const productsLoading = useStore((state) => state.productsLoading);
   const productsError = useStore((state) => state.productsError);
@@ -172,6 +173,7 @@ export default function BarangPage() {
             purchase_date: purchaseForm.purchaseDate,
             notes: purchaseForm.notes.trim() || null,
             source_channel: 'web',
+            created_by: authUser?.fullName || authUser?.email || 'Web User',
           },
         ]);
       } catch {
@@ -223,7 +225,8 @@ export default function BarangPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2.5">
+        {canEditBarang && (
+          <div className="flex flex-wrap gap-2.5">
           <Dialog open={isPurchaseOpen} onOpenChange={setIsPurchaseOpen}>
             <Button type="button" variant="outline" onClick={() => setIsPurchaseOpen(true)}>
               <ShoppingBag className="w-4 h-4 text-primary" aria-hidden="true" />
@@ -399,6 +402,7 @@ export default function BarangPage() {
             </DialogContent>
           </Dialog>
         </div>
+        )}
       </div>
 
       {productsError && (
@@ -525,7 +529,7 @@ export default function BarangPage() {
                             >
                               <History className="w-4 h-4" aria-hidden="true" />
                             </Button>
-                            {role === 'admin' && (
+                            {canEditBarang && (
                               <>
                                 <Button
                                   type="button"

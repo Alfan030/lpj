@@ -643,7 +643,7 @@ export default function ArsipPage() {
                               <Edit3 className="w-3.5 h-3.5" aria-hidden="true" /> Edit No
                             </Button>
                           )}
-                          {role === 'admin' && (
+                          {(role === 'admin' || role === 'finance') && (
                             <Button
                               type="button"
                               variant="ghost"
