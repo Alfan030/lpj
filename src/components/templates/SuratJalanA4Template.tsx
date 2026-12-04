@@ -55,17 +55,17 @@ export function SuratJalanA4Template({
       {/* Bagian Atas: Kop + Kepada Yth. (kiri) & SURAT JALAN (+3pt) + Order Purchase (kanan) */}
       <div className="w-full flex justify-between items-start mb-1.5">
         <div className="w-[60%] pr-3">
-          <div className="w-full flex items-start gap-2.5 mb-2">
+          <div className="w-full flex items-center gap-3 mb-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo-lontar.png"
               alt={`Logo ${companySettings.company_name}`}
-              width={48}
-              height={48}
-              className="w-12 h-12 object-contain shrink-0"
+              width={56}
+              height={56}
+              className="w-14 h-14 object-contain shrink-0"
             />
             <div className="flex-1 flex flex-col leading-tight" style={{ color: '#1c3b73' }}>
-              <h2 className="text-[16px] font-extrabold uppercase leading-tight">
+              <h2 className="text-[17.5px] font-extrabold uppercase tracking-wide leading-tight">
                 {(companySettings.company_name || 'PT. LONTAR PRATAMA JAYA').toUpperCase()}
               </h2>
               <p className="text-[10px]">

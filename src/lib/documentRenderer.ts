@@ -143,26 +143,27 @@ export function createDocumentImageResponse(
     'div',
     {
       style: {
+        width: '100%',
         display: 'flex',
         alignItems: 'center',
-        borderBottom: isSj ? 'none' : '2px solid #0f172a',
-        paddingBottom: isSj ? 4 : 10,
+        borderBottom: isSj ? 'none' : '2.5px solid #0f172a',
+        paddingBottom: isSj ? 4 : 12,
         marginBottom: 12,
       },
     },
     logoSrc
       ? React.createElement('img', {
           src: logoSrc,
-          style: { width: 58, height: 58, objectFit: 'contain', marginRight: 12 },
+          style: { width: isSj ? 62 : 76, height: isSj ? 62 : 76, objectFit: 'contain', marginRight: 16 },
         })
       : null,
     React.createElement(
       'div',
-      { style: { display: 'flex', flexDirection: 'column', color: '#1c3b73' } },
-      React.createElement('div', { style: { fontSize: isSj ? 18 : 21, fontWeight: 800, display: 'flex' } }, compName),
-      React.createElement('div', { style: { fontSize: 11.5, display: 'flex' } }, compAddr),
-      React.createElement('div', { style: { fontSize: 11.5, display: 'flex' } }, `Telp. ${compPhone}`),
-      React.createElement('div', { style: { fontSize: 11.5, display: 'flex' } }, `E-mail : ${compEmail}`)
+      { style: { flex: 1, display: 'flex', flexDirection: 'column', color: '#1c3b73' } },
+      React.createElement('div', { style: { fontSize: isSj ? 20 : 25, fontWeight: 800, letterSpacing: 0.6, display: 'flex' } }, compName),
+      React.createElement('div', { style: { fontSize: isSj ? 11.5 : 13, display: 'flex' } }, compAddr),
+      React.createElement('div', { style: { fontSize: isSj ? 11.5 : 13, display: 'flex' } }, `Telp. ${compPhone}`),
+      React.createElement('div', { style: { fontSize: isSj ? 11.5 : 13, display: 'flex' } }, `E-mail : ${compEmail}`)
     )
   );
 
@@ -527,12 +528,22 @@ export function createDocumentImageResponse(
             ),
             React.createElement(
               'div',
-              { style: { display: 'flex', flexDirection: 'column', padding: '8px 10px', borderBottom: '1px solid #262e38', gap: 2 } },
-              React.createElement('div', { style: { display: 'flex' } }, `Syarat Pengiriman   : ${doc.penawaranMeta?.syaratPenyerahan || 'Harga franco Surabaya'}`),
-              React.createElement('div', { style: { display: 'flex' } }, `Waktu Pengiriman    : ${doc.penawaranMeta?.waktuPengiriman || '1-2 Minggu'}`),
-              React.createElement('div', { style: { display: 'flex' } }, `Pembayaran          : ${doc.penawaranMeta?.pembayaran || '30 Hr'}`),
-              React.createElement('div', { style: { display: 'flex' } }, `Batas Penawaran     : ${doc.penawaranMeta?.offerValidity || '2 Minggu'}`),
-              React.createElement('div', { style: { display: 'flex' } }, 'Exclude             : PPN 11%')
+              { style: { display: 'flex', flexDirection: 'column', padding: '8px 10px', borderBottom: '1px solid #262e38', gap: 3 } },
+              ...[
+                ['Syarat Pengiriman', doc.penawaranMeta?.syaratPenyerahan || 'Harga franco Surabaya'],
+                ['Waktu Pengiriman', doc.penawaranMeta?.waktuPengiriman || '1-2 Minggu'],
+                ['Pembayaran', doc.penawaranMeta?.pembayaran || '30 Hr'],
+                ['Batas Penawaran', doc.penawaranMeta?.offerValidity || '2 Minggu'],
+                ['Exclude', 'PPN 11%'],
+              ].map(([label, val]) =>
+                React.createElement(
+                  'div',
+                  { key: label, style: { display: 'flex', alignItems: 'flex-start' } },
+                  React.createElement('div', { style: { width: 128, display: 'flex' } }, label),
+                  React.createElement('div', { style: { width: 12, display: 'flex' } }, ':'),
+                  React.createElement('div', { style: { flex: 1, display: 'flex' } }, val)
+                )
+              )
             ),
             React.createElement(
               'div',

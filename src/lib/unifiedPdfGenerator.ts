@@ -244,33 +244,57 @@ function drawKopSurat(
   fontReg: any,
   compactLeft = false
 ) {
-  const topY = A4_H - 36;
-  let drawW = 54;
-  let drawH = 54;
+  const topY = A4_H - 26;
+  let drawW = 66;
+  let drawH = 66;
+  const isWideBanner = logo ? logo.width / Math.max(1, logo.height) >= 2.6 : false;
+
+  if (logo && isWideBanner && !compactLeft) {
+    const ratio = logo.width / Math.max(1, logo.height);
+    drawW = CW;
+    drawH = Math.min(72, Math.round(CW / ratio));
+    page.drawImage(logo, { x: M, y: topY - drawH + 4, width: drawW, height: drawH });
+    page.drawLine({
+      start: { x: M, y: topY - drawH - 2 },
+      end: { x: A4_W - M, y: topY - drawH - 2 },
+      thickness: 2,
+      color: INK,
+    });
+    return;
+  }
+
   if (logo) {
     const ratio = logo.width / Math.max(1, logo.height);
     if (ratio > 1.2) {
-      drawW = Math.min(92, Math.round(52 * ratio));
+      drawH = 62;
+      drawW = Math.min(130, Math.round(drawH * ratio));
       drawH = Math.round(drawW / ratio);
     } else {
-      drawH = 52;
-      drawW = Math.min(70, Math.round(52 * ratio));
+      drawH = 66;
+      drawW = Math.min(90, Math.round(drawH * ratio));
     }
-    page.drawImage(logo, { x: M, y: topY - drawH + 2, width: drawW, height: drawH });
+    page.drawImage(logo, { x: M, y: topY - drawH + 4, width: drawW, height: drawH });
   }
-  const xText = logo ? M + drawW + 12 : M;
+
+  const xText = logo ? M + drawW + 14 : M;
+  const availW = Math.max(180, A4_W - M - xText);
   const name = sanitizeWinAnsi(co.companyName || 'PT. LONTAR PRATAMA JAYA').toUpperCase();
   const addr = sanitizeWinAnsi(co.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya');
   const phone = sanitizeWinAnsi(co.phone || 'Telp. 085101423118 - 081333236454');
   const email = sanitizeWinAnsi(co.email || 'E-mail : lontarpratamajaya@gmail.com');
 
-  page.drawText(name, { x: xText, y: topY - 12, size: compactLeft ? 13.5 : 18, font: fontBold, color: NAVY });
-  page.drawText(addr, { x: xText, y: topY - 25, size: 8.8, font: fontReg, color: NAVY });
-  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 36, size: 8.8, font: fontReg, color: NAVY });
-  page.drawText(email.startsWith('E-mail') ? email : `E-mail : ${email}`, { x: xText, y: topY - 47, size: 8.8, font: fontReg, color: NAVY });
+  let nameSize = compactLeft ? 14.5 : 22;
+  while (nameSize > 13 && fontBold.widthOfTextAtSize(name, nameSize) > availW) {
+    nameSize -= 0.5;
+  }
+
+  page.drawText(name, { x: xText, y: topY - 14, size: nameSize, font: fontBold, color: NAVY });
+  page.drawText(addr, { x: xText, y: topY - 29, size: 9.8, font: fontReg, color: NAVY });
+  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 41, size: 9.8, font: fontReg, color: NAVY });
+  page.drawText(email.startsWith('E-mail') ? email : `E-mail : ${email}`, { x: xText, y: topY - 53, size: 9.8, font: fontReg, color: NAVY });
 
   if (!compactLeft) {
-    page.drawLine({ start: { x: M, y: topY - 56 }, end: { x: A4_W - M, y: topY - 56 }, thickness: 1.8, color: INK });
+    page.drawLine({ start: { x: M, y: topY - 64 }, end: { x: A4_W - M, y: topY - 64 }, thickness: 2, color: INK });
   }
 }
 
@@ -508,10 +532,12 @@ function drawPenawaranLayout(
     ['Exclude', d.taxExcludeNote || 'PPN 11%'],
   ];
   let ty = subY - 18;
+  const maxLabelW = Math.max(...terms.map(([k]) => f.fontReg.widthOfTextAtSize(k, 8.5)));
+  const colonX = M + 8 + maxLabelW + 14;
   terms.forEach(([k, v]) => {
     page.drawText(k, { x: M + 8, y: ty, size: 8.5, font: f.fontReg });
-    page.drawText(':', { x: M + 106, y: ty, size: 8.5, font: f.fontReg });
-    page.drawText(sanitizeWinAnsi(v), { x: M + 114, y: ty, size: 8.5, font: f.fontReg });
+    page.drawText(':', { x: colonX, y: ty, size: 8.5, font: f.fontReg });
+    page.drawText(sanitizeWinAnsi(v), { x: colonX + 8, y: ty, size: 8.5, font: f.fontReg });
     ty -= 14;
   });
   page.drawLine({ start: { x: M, y: ty + 4 }, end: { x: A4_W - M, y: ty + 4 }, thickness: 0.7, color: LINE });
@@ -536,18 +562,18 @@ function drawSuratJalanLayout(
   f: any
 ) {
   const topY = SJ_H - SJ_M; // 374.85
-  const xText = logo ? SJ_M + 48 : SJ_M;
+  const xText = logo ? SJ_M + 54 : SJ_M;
   if (logo) {
-    page.drawImage(logo, { x: SJ_M, y: topY - 40, width: 42, height: 42 });
+    page.drawImage(logo, { x: SJ_M, y: topY - 46, width: 48, height: 48 });
   }
   const name = sanitizeWinAnsi(co.companyName || 'PT. LONTAR PRATAMA JAYA').toUpperCase();
   const addr = sanitizeWinAnsi(co.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya');
   const phone = sanitizeWinAnsi(co.phone || '085101423118 - 081333236454');
   const email = sanitizeWinAnsi(co.email || 'lontarpratamajaya@gmail.com');
 
-  page.drawText(name, { x: xText, y: topY - 10, size: 13.5, font: f.fontBold, color: NAVY });
-  page.drawText(addr, { x: xText, y: topY - 21, size: 8.2, font: f.fontReg, color: NAVY });
-  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 30, size: 8.2, font: f.fontReg, color: NAVY });
+  page.drawText(name, { x: xText, y: topY - 11, size: 15, font: f.fontBold, color: NAVY });
+  page.drawText(addr, { x: xText, y: topY - 23, size: 8.8, font: f.fontReg, color: NAVY });
+  page.drawText(phone.startsWith('Telp') ? phone : `Telp. ${phone}`, { x: xText, y: topY - 33, size: 8.8, font: f.fontReg, color: NAVY });
   page.drawText(email.startsWith('E-mail') ? email : `E-mail : ${email}`, { x: xText, y: topY - 39, size: 8.2, font: f.fontReg, color: NAVY });
 
   // Kanan Atas: SURAT JALAN (+3pt = 15.5pt Bold) + Order Purchase (titik dua sejajar vertikal)

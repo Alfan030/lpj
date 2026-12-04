@@ -90,26 +90,26 @@ export function SuratPenawaranA4Template({
       style={{ margin: '0 auto', fontFamily: '"Times New Roman", Times, serif' }}
     >
       {/* Kop Surat Resmi (lebar penuh 100%) */}
-      <div className="w-full flex items-start gap-3 border-b-[2px] border-[#0f172a] pb-2.5 mb-3">
+      <div className="w-full flex items-center gap-4 border-b-[2.5px] border-[#0f172a] pb-3 mb-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/logo-lontar.png"
           alt={`Logo ${companySettings.company_name}`}
-          width={64}
-          height={64}
-          className="w-16 h-16 object-contain shrink-0"
+          width={80}
+          height={80}
+          className="w-20 h-20 object-contain shrink-0"
         />
         <div className="flex-1 flex flex-col leading-snug" style={{ color: '#1c3b73' }}>
-          <h2 className="text-[21px] font-extrabold uppercase tracking-wide leading-tight">
+          <h2 className="text-[24px] font-extrabold uppercase tracking-wider leading-tight">
             {(companySettings.company_name || 'PT. LONTAR PRATAMA JAYA').toUpperCase()}
           </h2>
-          <p className="text-[11px]">
+          <p className="text-[12px]">
             {companySettings.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya'}
           </p>
-          <p className="text-[11px]">
+          <p className="text-[12px]">
             {phoneText.startsWith('Telp') ? phoneText : `Telp. ${phoneText}`}
           </p>
-          <p className="text-[11px]">
+          <p className="text-[12px]">
             {emailText.startsWith('E-mail') ? emailText : `E-mail : ${emailText}`}
           </p>
         </div>
@@ -221,9 +221,9 @@ export function SuratPenawaranA4Template({
           <table className="border-collapse">
             <tbody>
               {terms.map(([k, v]) => (
-                <tr key={k}>
+                <tr key={k} className="align-top">
                   <td className="w-36 py-0.5">{k}</td>
-                  <td className="pr-1.5 py-0.5">:</td>
+                  <td className="w-4 text-center py-0.5">:</td>
                   <td className="py-0.5">{v}</td>
                 </tr>
               ))}
