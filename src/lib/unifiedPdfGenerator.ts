@@ -171,11 +171,11 @@ function drawUnderlinedAddress(
   size: number,
   maxWidth: number
 ) {
-  const { streetLine, cityAndAboveLine } = splitAddressForUnderline(text || '-');
+  const { streetLines, cityAndAboveLine } = splitAddressForUnderline(text || '-');
   let cursorY = topY;
-  if (streetLine) {
-    const streetLines = wrapTextLines(streetLine, font, size, maxWidth, 2);
-    streetLines.forEach((ln) => {
+  for (const sLine of streetLines) {
+    const wrapped = wrapTextLines(sLine, font, size, maxWidth, 2);
+    wrapped.forEach((ln) => {
       page.drawText(ln, { x, y: cursorY, size, font, color: INK });
       cursorY -= lineStep;
     });

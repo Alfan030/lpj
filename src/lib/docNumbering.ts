@@ -145,20 +145,28 @@ const CITY_OR_REGION_RE =
  * - `streetLine`: jalan / blok / kelurahan / kecamatan (TANPA underline)
  * - `cityAndAboveLine`: Kota/Kabupaten, Provinsi, Negara (DIBERI underline tepat sepanjang teks)
  */
+const CITY_OR_REGION_INLINE_RE =
+  /\b(?:Kota|Kab\.?|Kabupaten|Surabaya|Sidoarjo|Gresik|Mojokerto|Malang|Madiun|Kediri|Pasuruan|Probolinggo|Jombang|Lamongan|Tuban|Bojonegoro|Banyuwangi|Jakarta(?:\s+(?:Pusat|Utara|Barat|Selatan|Timur))?|Bandung|Semarang|Yogyakarta|Solo|Surakarta|Denpasar|Medan|Makassar|Balikpapan|Jawa\s+(?:Timur|Tengah|Barat)|DKI\s+Jakarta|DI\s+Yogyakarta|Banten|Bali|Indonesia)\b/i;
+
 export function splitAddressForUnderline(address: string): {
+  streetLines: string[];
   streetLine: string;
   cityAndAboveLine: string;
 } {
   const raw = String(address || '').trim();
-  if (!raw || raw === '-') return { streetLine: '', cityAndAboveLine: '-' };
+  if (!raw || raw === '-') {
+    return { streetLines: [], streetLine: '', cityAndAboveLine: '-' };
+  }
 
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
   if (lines.length >= 2) {
+    const streetLines = lines.slice(0, -1);
     return {
-      streetLine: lines.slice(0, -1).join(', '),
+      streetLines,
+      streetLine: streetLines.join(', '),
       cityAndAboveLine: lines[lines.length - 1],
     };
   }
@@ -167,20 +175,29 @@ export function splitAddressForUnderline(address: string): {
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);
-  if (parts.length <= 1) {
-    return { streetLine: '', cityAndAboveLine: raw };
-  }
-
-  const regionIdx = parts.findIndex((seg, idx) => idx > 0 && CITY_OR_REGION_RE.test(seg));
-  if (regionIdx > 0) {
+  if (parts.length >= 2) {
+    const regionIdx = parts.findIndex((seg, idx) => idx > 0 && CITY_OR_REGION_RE.test(seg));
+    const splitAt = regionIdx > 0 ? regionIdx : parts.length - 1;
+    const streetLines = [parts.slice(0, splitAt).join(', ')].filter(Boolean);
     return {
-      streetLine: parts.slice(0, regionIdx).join(', '),
-      cityAndAboveLine: parts.slice(regionIdx).join(', '),
+      streetLines,
+      streetLine: streetLines.join(', '),
+      cityAndAboveLine: parts.slice(splitAt).join(', '),
     };
   }
 
-  return {
-    streetLine: parts.slice(0, -1).join(', '),
-    cityAndAboveLine: parts[parts.length - 1],
-  };
+  // Tanpa koma (contoh: "Jl. Yos Sudarso Madiun")
+  const inlineMatch = CITY_OR_REGION_INLINE_RE.exec(raw);
+  if (inlineMatch && inlineMatch.index > 0) {
+    const streetPart = raw.slice(0, inlineMatch.index).replace(/[,\s]+$/, '').trim();
+    const cityPart = raw.slice(inlineMatch.index).trim();
+    const streetLines = streetPart ? [streetPart] : [];
+    return {
+      streetLines,
+      streetLine: streetPart,
+      cityAndAboveLine: cityPart || raw,
+    };
+  }
+
+  return { streetLines: [], streetLine: '', cityAndAboveLine: raw };
 }

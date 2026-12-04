@@ -130,17 +130,21 @@ export function InvoiceA4Template({
         <div className="w-[54%]">
           <p>Quote To :</p>
           <p className="font-bold mt-0.5">{clientDisplay}</p>
-          <p className="text-[11px] mt-0.5 max-w-[300px] leading-snug">
+          <div className="text-[11px] mt-0.5 max-w-[300px] leading-snug">
             {(() => {
               const addr = splitAddressForUnderline(clientAddr);
               return (
                 <>
-                  {addr.streetLine ? <span className="block">{addr.streetLine}</span> : null}
-                  <span className="underline underline-offset-2">{addr.cityAndAboveLine}</span>
+                  {addr.streetLines.map((ln, idx) => (
+                    <div key={idx}>{ln}</div>
+                  ))}
+                  <div>
+                    <span className="underline underline-offset-2">{addr.cityAndAboveLine}</span>
+                  </div>
                 </>
               );
             })()}
-          </p>
+          </div>
         </div>
         <div className="w-[42%] pl-4">
           <p className="font-bold">Purchase Order</p>

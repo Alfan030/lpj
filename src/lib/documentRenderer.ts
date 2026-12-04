@@ -424,8 +424,14 @@ export function createDocumentImageResponse(
           React.createElement(
             'div',
             { style: { marginTop: 2, maxWidth: 290, display: 'flex', flexDirection: 'column' } },
-            addrParts.streetLine ? React.createElement('span', null, addrParts.streetLine) : null,
-            React.createElement('span', { style: { textDecoration: 'underline' } }, addrParts.cityAndAboveLine)
+            ...addrParts.streetLines.map((ln, idx) =>
+              React.createElement('div', { key: String(idx), style: { display: 'flex' } }, ln)
+            ),
+            React.createElement(
+              'div',
+              { style: { display: 'flex' } },
+              React.createElement('span', { style: { textDecoration: 'underline' } }, addrParts.cityAndAboveLine)
+            )
           )
         ),
         !isSp

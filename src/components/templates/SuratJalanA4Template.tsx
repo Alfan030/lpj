@@ -85,17 +85,21 @@ export function SuratJalanA4Template({
             <p className="font-bold max-w-[350px] truncate">
               {clientDisplay}
             </p>
-            <p className="text-[10.5px] max-w-[350px] leading-snug">
+            <div className="text-[10.5px] max-w-[350px] leading-snug">
               {(() => {
                 const addr = splitAddressForUnderline(clientAddr);
                 return (
                   <>
-                    {addr.streetLine ? <span className="block">{addr.streetLine}</span> : null}
-                    <span className="underline underline-offset-2">{addr.cityAndAboveLine}</span>
+                    {addr.streetLines.map((ln, idx) => (
+                      <div key={idx}>{ln}</div>
+                    ))}
+                    <div>
+                      <span className="underline underline-offset-2">{addr.cityAndAboveLine}</span>
+                    </div>
                   </>
                 );
               })()}
-            </p>
+            </div>
           </div>
         </div>
 

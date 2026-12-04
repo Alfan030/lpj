@@ -236,12 +236,13 @@ async function buildSuratJalanSheet(
 
   const sjClientAddr = d.clientAddress || '-';
   const sjAddrParts = splitAddressForUnderline(sjClientAddr);
+  const sjStreetJoined = sjAddrParts.streetLines.join('\n');
   ws.mergeCells('A7:C7');
-  ws.getCell('A7').value = sjAddrParts.streetLine
+  ws.getCell('A7').value = sjStreetJoined
     ? {
         richText: [
           {
-            text: `${sjAddrParts.streetLine}\n`,
+            text: `${sjStreetJoined}\n`,
             font: { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } },
           },
           {
@@ -251,7 +252,7 @@ async function buildSuratJalanSheet(
         ],
       }
     : sjAddrParts.cityAndAboveLine;
-  if (!sjAddrParts.streetLine) {
+  if (!sjStreetJoined) {
     ws.getCell('A7').font = { name: FONT_NAME, size: 9.5, underline: true, color: { argb: INK_ARGB } };
   }
   ws.getCell('A7').alignment = { wrapText: true, vertical: 'top' };
@@ -485,12 +486,13 @@ async function buildInvoiceOrPenawaranSheet(
 
   const invClientAddr = d.clientAddress || '-';
   const invAddrParts = splitAddressForUnderline(invClientAddr);
+  const invStreetJoined = invAddrParts.streetLines.join('\n');
   ws.mergeCells('A10:D10');
-  ws.getCell('A10').value = invAddrParts.streetLine
+  ws.getCell('A10').value = invStreetJoined
     ? {
         richText: [
           {
-            text: `${invAddrParts.streetLine}\n`,
+            text: `${invStreetJoined}\n`,
             font: { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } },
           },
           {
@@ -500,7 +502,7 @@ async function buildInvoiceOrPenawaranSheet(
         ],
       }
     : invAddrParts.cityAndAboveLine;
-  if (!invAddrParts.streetLine) {
+  if (!invStreetJoined) {
     ws.getCell('A10').font = { name: FONT_NAME, size: 9.5, underline: true, color: { argb: INK_ARGB } };
   }
   ws.getCell('A10').alignment = { wrapText: true, vertical: 'top' };
