@@ -54,6 +54,10 @@ export interface OfficialDocPayload {
   grandTotal: number;
   terbilang?: string;
   // Khusus Surat Penawaran
+  sphModel?: 'model_1' | 'model_2';
+  permintaanNo?: string;
+  permintaanDateText?: string;
+  permintaanBagian?: string;
   deliveryTerms?: string;
   deliveryTime?: string;
   paymentTerms?: string;
@@ -465,9 +469,15 @@ function drawPenawaranLayout(
   stamp: PDFImage | null,
   f: any
 ) {
+  const isModel2 = d.sphModel === 'model_2';
   drawKopSurat(page, logo, co, f.fontBold, f.fontReg, false);
 
-  page.drawText(sanitizeWinAnsi(d.docNumber), { x: M, y: 734, size: 9, font: f.fontReg });
+  page.drawText(sanitizeWinAnsi(isModel2 ? `No : ${d.docNumber}` : d.docNumber), {
+    x: M,
+    y: 734,
+    size: 9,
+    font: f.fontReg,
+  });
   const dateStr = `Surabaya, ${sanitizeWinAnsi(d.docDateText)}`;
   page.drawText(dateStr, { x: A4_W - M - f.fontReg.widthOfTextAtSize(dateStr, 9), y: 734, size: 9, font: f.fontReg });
 
@@ -479,9 +489,31 @@ function drawPenawaranLayout(
 
   page.drawText('Quote To :', { x: M, y: 690, size: 9, font: f.fontReg });
   page.drawText(sanitizeWinAnsi(toSmartTitleCase(d.clientName)).toUpperCase(), { x: M, y: 677, size: 9.5, font: f.fontBold });
-  drawUnderlinedAddress(page, d.clientAddress || '-', M, 664, 11, f.fontReg, 8.5, 320);
+  drawUnderlinedAddress(page, d.clientAddress || '-', M, 664, 11, f.fontReg, 8.5, isModel2 ? 255 : 320);
 
-  page.drawText('Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :', { x: M, y: 638, size: 8.8, font: f.fontReg });
+  if (isModel2) {
+    const rx = A4_W - M - 210;
+    const colonRx = rx + 52;
+    page.drawText('Permintaan', { x: rx, y: 690, size: 9.5, font: f.fontBold });
+    const reqRows: [string, string][] = [
+      ['No.', d.permintaanNo || '-'],
+      ['Tanggal', d.permintaanDateText || '-'],
+      ['Bagian', d.permintaanBagian || '-'],
+    ];
+    reqRows.forEach(([lbl, val], idx) => {
+      const ry = 676 - idx * 12;
+      page.drawText(lbl, { x: rx, y: ry, size: 8.5, font: f.fontReg });
+      page.drawText(':', { x: colonRx, y: ry, size: 8.5, font: f.fontReg });
+      page.drawText(sanitizeWinAnsi(val), { x: colonRx + 8, y: ry, size: 8.5, font: f.fontReg });
+    });
+  }
+
+  page.drawText(
+    isModel2
+      ? 'Dengan ini kami memberikan penawaran sebagai berikut :'
+      : 'Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :',
+    { x: M, y: 638, size: 8.8, font: f.fontReg }
+  );
 
   const tblTop = 628;
   const hdrH = 22;
@@ -519,18 +551,38 @@ function drawPenawaranLayout(
   const subY = bodyBottom - 20;
   page.drawRectangle({ x: M, y: subY, width: CW, height: 20, borderColor: LINE, borderWidth: 1 });
   page.drawLine({ start: { x: colX[5], y: bodyBottom }, end: { x: colX[5], y: subY }, thickness: 0.8, color: LINE });
-  page.drawText('Sub Total', { x: colX[3] + 135, y: subY + 6, size: 9, font: f.fontBoldItalic });
-  drawCurrencyCell(page, colX[5], colX[6], subY + 6, d.subtotal, f.fontBold, 8.5);
+
+  if (isModel2) {
+    const totalLabel = 'Total';
+    const totalLabelW = f.fontBold.widthOfTextAtSize(totalLabel, 9.5);
+    const totalCenterX = M + (colX[5] - M - totalLabelW) / 2;
+    page.drawText(totalLabel, { x: totalCenterX, y: subY + 6, size: 9.5, font: f.fontBold });
+    // Garis ganda di bawah baris Total
+    page.drawLine({ start: { x: M, y: subY + 2 }, end: { x: A4_W - M, y: subY + 2 }, thickness: 0.7, color: LINE });
+    page.drawLine({ start: { x: M, y: subY }, end: { x: A4_W - M, y: subY }, thickness: 0.7, color: LINE });
+    drawCurrencyCell(page, colX[5], colX[6], subY + 6, d.subtotal, f.fontBoldItalic, 8.5);
+  } else {
+    page.drawText('Sub Total', { x: colX[3] + 135, y: subY + 6, size: 9, font: f.fontBoldItalic });
+    drawCurrencyCell(page, colX[5], colX[6], subY + 6, d.subtotal, f.fontBold, 8.5);
+  }
 
   const boxBottom = 40;
   page.drawRectangle({ x: M, y: boxBottom, width: CW, height: subY - boxBottom, borderColor: LINE, borderWidth: 1 });
-  const terms: [string, string][] = [
-    ['Syarat Pengiriman', d.deliveryTerms || 'Harga franco Surabaya'],
-    ['Waktu Pengiriman', d.deliveryTime || '1-2 Minggu'],
-    ['Pembayaran', d.paymentTerms || '30 Hr'],
-    ['Batas Penawaran', d.validityTerms || '2 Minggu'],
-    ['Exclude', d.taxExcludeNote || 'PPN 11%'],
-  ];
+  const terms: [string, string][] = isModel2
+    ? [
+        ['Harga belum termasuk', d.taxExcludeNote || 'PPN 11%'],
+        ['Franco', d.deliveryTerms || 'Surabaya'],
+        ['Time', d.deliveryTime || '1 - 4 Minggu'],
+        ['Pembayaran', d.paymentTerms || '30 hari'],
+        ['Offer Validity', d.validityTerms || '2 Minggu'],
+      ]
+    : [
+        ['Syarat Pengiriman', d.deliveryTerms || 'Harga franco Surabaya'],
+        ['Waktu Pengiriman', d.deliveryTime || '1-2 Minggu'],
+        ['Pembayaran', d.paymentTerms || '30 Hr'],
+        ['Batas Penawaran', d.validityTerms || '2 Minggu'],
+        ['Exclude', d.taxExcludeNote || 'PPN 11%'],
+      ];
   let ty = subY - 18;
   const maxLabelW = Math.max(...terms.map(([k]) => f.fontReg.widthOfTextAtSize(k, 8.5)));
   const colonX = M + 8 + maxLabelW + 14;
@@ -542,11 +594,18 @@ function drawPenawaranLayout(
   });
   page.drawLine({ start: { x: M, y: ty + 4 }, end: { x: A4_W - M, y: ty + 4 }, thickness: 0.7, color: LINE });
 
-  page.drawText('Hormat Kami', { x: M + 42, y: ty - 22, size: 9, font: f.fontReg });
-  if (stamp) page.drawImage(stamp, { x: M + 20, y: ty - 98, width: 70, height: 70, opacity: 0.85 });
-  if (sign) page.drawImage(sign, { x: M + 32, y: ty - 95, width: 92, height: 52 });
-  page.drawText(`( ${sanitizeWinAnsi(co.directorName || 'M. SOLEH')} )`, { x: M + 40, y: ty - 114, size: 9, font: f.fontBold });
-  page.drawText('Pimpinan', { x: M + 52, y: ty - 127, size: 8.5, font: f.fontReg });
+  if (isModel2) {
+    page.drawText('Direktur', { x: M + 48, y: ty - 22, size: 9.5, font: f.fontBold });
+    if (stamp) page.drawImage(stamp, { x: M + 20, y: ty - 98, width: 70, height: 70, opacity: 0.85 });
+    if (sign) page.drawImage(sign, { x: M + 32, y: ty - 95, width: 92, height: 52 });
+    page.drawText(`( ${sanitizeWinAnsi(co.directorName || 'M. SOLEH')} )`, { x: M + 40, y: ty - 114, size: 9, font: f.fontBold });
+  } else {
+    page.drawText('Hormat Kami', { x: M + 42, y: ty - 22, size: 9, font: f.fontReg });
+    if (stamp) page.drawImage(stamp, { x: M + 20, y: ty - 98, width: 70, height: 70, opacity: 0.85 });
+    if (sign) page.drawImage(sign, { x: M + 32, y: ty - 95, width: 92, height: 52 });
+    page.drawText(`( ${sanitizeWinAnsi(co.directorName || 'M. SOLEH')} )`, { x: M + 40, y: ty - 114, size: 9, font: f.fontBold });
+    page.drawText('Pimpinan', { x: M + 52, y: ty - 127, size: 8.5, font: f.fontReg });
+  }
 }
 
 // ============================================================================
@@ -705,6 +764,10 @@ export interface UnifiedDocumentPayload {
   grandTotal?: number;
   terbilang?: string;
   penawaranMeta?: {
+    sphModel?: 'model_1' | 'model_2';
+    permintaanNo?: string;
+    permintaanDate?: string;
+    permintaanBagian?: string;
     lampiran?: string;
     hal?: string;
     syaratPenyerahan?: string;
@@ -865,6 +928,12 @@ export async function toOfficialDocPayload(
     discount: totalDiscount,
     grandTotal,
     terbilang: payload.terbilang || calc.terbilang || terbilangRupiah(grandTotal),
+    sphModel: payload.penawaranMeta?.sphModel || 'model_1',
+    permintaanNo: payload.penawaranMeta?.permintaanNo || undefined,
+    permintaanDateText: payload.penawaranMeta?.permintaanDate
+      ? formatDateIndo(payload.penawaranMeta.permintaanDate)
+      : undefined,
+    permintaanBagian: payload.penawaranMeta?.permintaanBagian || undefined,
     deliveryTerms: payload.penawaranMeta?.syaratPenyerahan,
     deliveryTime: payload.penawaranMeta?.waktuPengiriman,
     paymentTerms: payload.penawaranMeta?.pembayaran,
@@ -959,6 +1028,10 @@ export async function loadUnifiedPayloadById(
       grandTotal: Number(doc.grand_total) || 0,
       terbilang: terbilangRupiah(Number(doc.grand_total) || 0),
       penawaranMeta: {
+        sphModel: meta.sphModel === 'model_2' ? 'model_2' : 'model_1',
+        permintaanNo: meta.permintaanNo,
+        permintaanDate: meta.permintaanDate,
+        permintaanBagian: meta.permintaanBagian,
         lampiran: meta.lampiran,
         hal: meta.hal,
         syaratPenyerahan: meta.syaratPenyerahan,
@@ -1000,6 +1073,12 @@ export async function loadUnifiedPayloadById(
   }
 
   const rawItems = Array.isArray(txDoc.items) ? txDoc.items : [];
+  const firstMeta = rawItems[0] || {};
+  const docMeta = (txDoc.doc_meta && typeof txDoc.doc_meta === 'object' ? txDoc.doc_meta : firstMeta._docMeta) || {};
+  const resolvedSphModel =
+    txDoc.sph_model === 'model_2' || docMeta.sphModel === 'model_2' || firstMeta._sphModel === 'model_2'
+      ? 'model_2'
+      : 'model_1';
   return {
     docType: txDoc.doc_type as UnifiedDocType,
     docNumber: txDoc.doc_number,
@@ -1023,5 +1102,18 @@ export async function loadUnifiedPayloadById(
     ppnAmount: Number(txDoc.ppn_amount) || 0,
     grandTotal: Number(txDoc.grand_total) || 0,
     terbilang: terbilangRupiah(Number(txDoc.grand_total) || 0),
+    penawaranMeta:
+      txDoc.doc_type === 'penawaran'
+        ? {
+            sphModel: resolvedSphModel,
+            permintaanNo: docMeta.permintaanNo,
+            permintaanDate: docMeta.permintaanDate,
+            permintaanBagian: docMeta.permintaanBagian,
+            syaratPenyerahan: docMeta.syaratPenyerahan,
+            waktuPengiriman: docMeta.waktuPengiriman,
+            offerValidity: docMeta.offerValidity,
+            pembayaran: docMeta.pembayaran,
+          }
+        : undefined,
   };
 }

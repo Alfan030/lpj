@@ -419,6 +419,20 @@ export const supabaseBotDb: BotDbAdapter = {
 
     const poNumber = payload.poNumber ? toUpperCode(String(payload.poNumber)) : undefined;
     const poDate = payload.poDate ? String(payload.poDate).trim() : undefined;
+    const sphModel: 'model_1' | 'model_2' = payload.sphModel === 'model_2' ? 'model_2' : 'model_1';
+    const docMeta =
+      payload.docType === 'penawaran'
+        ? {
+            sphModel,
+            permintaanNo: payload.permintaanNo ? String(payload.permintaanNo).trim() : undefined,
+            permintaanDate: payload.permintaanDate ? String(payload.permintaanDate).trim() : undefined,
+            permintaanBagian: payload.permintaanBagian ? toSmartTitleCase(String(payload.permintaanBagian)) : undefined,
+            syaratPenyerahan: payload.syaratPenyerahan ? String(payload.syaratPenyerahan).trim() : undefined,
+            waktuPengiriman: payload.waktuPengiriman ? String(payload.waktuPengiriman).trim() : undefined,
+            offerValidity: payload.offerValidity ? String(payload.offerValidity).trim() : undefined,
+            pembayaran: payload.pembayaran ? String(payload.pembayaran).trim() : undefined,
+          }
+        : undefined;
 
     const formattedItems = (payload.items || []).map((it: any, idx: number) => ({
       ...it,
@@ -430,6 +444,7 @@ export const supabaseBotDb: BotDbAdapter = {
             _poNumber: poNumber,
             _poDate: poDate,
             _clientAddress: clientAddress,
+            ...(docMeta ? { _sphModel: sphModel, _docMeta: docMeta } : {}),
           }
         : {}),
     }));
@@ -458,36 +473,48 @@ export const supabaseBotDb: BotDbAdapter = {
       ppnAmount: isSj ? 0 : payload.ppnAmount,
       grandTotal: isSj ? 0 : payload.grandTotal,
       terbilang: isSj ? 'Nol Rupiah' : payload.terbilang || terbilangRupiah(payload.grandTotal),
+      penawaranMeta: docMeta,
     };
 
     let draftId = crypto.randomUUID();
     memoryDrafts.set(draftId, renderPayload);
 
     try {
-      const { data } = await sb
+      const txInsert: any = {
+        id: draftId,
+        doc_type: payload.docType,
+        doc_number: docNumber,
+        doc_date: docDate,
+        client_id: clientId,
+        client_name: resolvedClientName,
+        client_npwp: clientNpwp || null,
+        items: formattedItems,
+        subtotal: renderPayload.subtotal,
+        sales_discount: renderPayload.salesDiscount,
+        dpp_nilai_lain: renderPayload.dppNilaiLain,
+        ppn_amount: renderPayload.ppnAmount,
+        grand_total: renderPayload.grandTotal,
+        payment_status: 'unpaid',
+        approval_status: 'draft_telegram',
+        source_channel: 'telegram',
+        sph_model: sphModel,
+        doc_meta: docMeta || {},
+      };
+      let { data, error } = await sb
         .from('transaction_documents')
-        .insert([
-          {
-            id: draftId,
-            doc_type: payload.docType,
-            doc_number: docNumber,
-            doc_date: docDate,
-            client_id: clientId,
-            client_name: resolvedClientName,
-            client_npwp: clientNpwp || null,
-            items: formattedItems,
-            subtotal: renderPayload.subtotal,
-            sales_discount: renderPayload.salesDiscount,
-            dpp_nilai_lain: renderPayload.dppNilaiLain,
-            ppn_amount: renderPayload.ppnAmount,
-            grand_total: renderPayload.grandTotal,
-            payment_status: 'unpaid',
-            approval_status: 'draft_telegram',
-            source_channel: 'telegram',
-          },
-        ])
+        .insert([txInsert])
         .select('id')
         .maybeSingle();
+
+      if (error) {
+        const { sph_model, doc_meta, ...fallbackInsert } = txInsert;
+        const retry = await sb
+          .from('transaction_documents')
+          .insert([fallbackInsert])
+          .select('id')
+          .maybeSingle();
+        data = retry.data;
+      }
 
       if (data?.id) {
         draftId = String(data.id);
@@ -517,6 +544,11 @@ export const supabaseBotDb: BotDbAdapter = {
       if (data) {
         const rawItems = Array.isArray(data.items) ? data.items : [];
         const firstMeta = rawItems[0] || {};
+        const docMeta = (data.doc_meta && typeof data.doc_meta === 'object' ? data.doc_meta : firstMeta._docMeta) || {};
+        const sphModel: 'model_1' | 'model_2' =
+          data.sph_model === 'model_2' || docMeta.sphModel === 'model_2' || firstMeta._sphModel === 'model_2'
+            ? 'model_2'
+            : 'model_1';
         let clientAddress = firstMeta._clientAddress || '-';
         let clientNpwp = data.client_npwp || '';
         try {
@@ -547,6 +579,13 @@ export const supabaseBotDb: BotDbAdapter = {
           ppnAmount: Number(data.ppn_amount) || 0,
           grandTotal: Number(data.grand_total) || 0,
           terbilang: terbilangRupiah(Number(data.grand_total) || 0),
+          penawaranMeta:
+            data.doc_type === 'penawaran'
+              ? {
+                  ...docMeta,
+                  sphModel,
+                }
+              : undefined,
         };
       }
     } catch {
@@ -630,6 +669,7 @@ export const supabaseBotDb: BotDbAdapter = {
         grand_total: draft.grandTotal,
         status_pembayaran: webType === 'Invoice' ? 'Belum Dibayar' : null,
         kategori_akun: webType === 'Invoice' ? '4-1002' : null,
+        metadata: draft.penawaranMeta || null,
         approval_status: 'approved',
         source_channel: 'telegram',
       };

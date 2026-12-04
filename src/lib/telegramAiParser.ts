@@ -102,8 +102,8 @@ Tanggal berformat YYYY-MM-DD. Jika pengguna menyebut "hari ini" atau tidak menye
 Intent yang tersedia:
 - create_invoice: {clientName?, clientAddress?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, poNumber?, poDate?, salesDiscount?, includePpn?, notes?}
 - create_surat_jalan: {clientName?, clientAddress?, items?:[{description, qty, unit?}], sourceDocNumber?, useLastApprovedDoc?, poNumber?, poDate?, deliveryAddress?, deliveryDate?, notes?}
-- create_penawaran: {clientName?, clientAddress?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, validDays?, includePpn?, notes?}
-- update_draft: {clientName?, clientAddress?, items?:[{description, qty, unit?, unitPrice}], unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, poNumber?, poDate?, salesDiscount?, includePpn?, notes?}  (dipakai HANYA bila ada DRAFT DOKUMEN AKTIF yang belum di-approve dan pengguna ingin menambah item, menghapus/mengubah item, mengubah satuan/qty/harga/diskon, mengubah klien/alamat klien, atau menambahkan No. PO & Tanggal PO; kembalikan daftar "items" LENGKAP hasil penggabungan draft aktif + revisi terbaru)
+- create_penawaran: {clientName?, clientAddress?, sphModel?:"model_1"|"model_2", permintaanNo?, permintaanDate?, permintaanBagian?, items?:[{description, qty, unit?, unitPrice}], sourceDocNumber?, useLastApprovedDoc?, unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, validDays?, includePpn?, notes?}
+- update_draft: {clientName?, clientAddress?, sphModel?:"model_1"|"model_2", permintaanNo?, permintaanDate?, permintaanBagian?, items?:[{description, qty, unit?, unitPrice}], unitPriceAdjustment?:{mode:"percent"|"fixed", value, targetItemKeyword?:string|null}, poNumber?, poDate?, salesDiscount?, includePpn?, notes?}  (dipakai HANYA bila ada DRAFT DOKUMEN AKTIF yang belum di-approve dan pengguna ingin menambah item, menghapus/mengubah item, mengubah satuan/qty/harga/diskon, mengubah klien/alamat klien, mengubah model SPH, atau menambahkan No. PO & Tanggal PO; kembalikan daftar "items" LENGKAP hasil penggabungan draft aktif + revisi terbaru)
 - record_payment: {docNumber?, clientName?, amountPaid, paymentDate?, paymentMethod?, pph23Withheld?, bupotNumber?}  (pelunasan invoice)
 - record_cash_tx: {txType:"income"|"expense", amount, categoryAccountCode?, description, txDate?, fiscalTag?:"promosi"|"entertainment"|"natura"|"sanksi"|null}  (kas & bank)
 - record_purchase: {productName, qty, unit?, buyPrice?, supplierName?, purchaseDate?, notes?}  (input pembelian barang / tambah stok gudang; contoh "beli 10 rim kertas A4 @42000 dari Toko ABC")
@@ -132,6 +132,7 @@ Aturan:
 - Untuk create_user, role dikosongkan bila pengguna tidak menyebutnya.
 - Jangan mengarang data wajib. Jika nama klien, barang, harga, nominal, atau nomor dokumen yang diperlukan tidak disebut, pakai clarify.
 - Kelompok harta: laptop/komputer/meja/kursi kelompok_1 (4 tahun), mesin ringan/kendaraan roda empat kelompok_2 (8 tahun), kelompok_3 (16 tahun), kelompok_4 (20 tahun), bangunan permanen/non permanen sesuai penyebutan.
+- MODEL SPH ("sphModel"): Jika pengguna menyebut "model 2", "permintaan", atau "bagian" saat membuat/mengubah Surat Penawaran, set "sphModel": "model_2" dan ekstrak permintaanNo, permintaanDate, permintaanBagian bila disebut. Jika menyebut "model 1" atau "standar", set "sphModel": "model_1". Jika tidak menyebut model sama sekali, kosongkan "sphModel".
 - ALAMAT KLIEN ("clientAddress"): Jika pengguna menyebut alamat klien/perusahaan (contoh: "alamat Jl. Industri No. 12 Bekasi" atau "kirim ke PT Maju, Jl. Sudirman No. 5"), WAJIB simpan ke field "clientAddress", JANGAN masukkan ke "notes".
 - includePpn: true hanya jika pengguna menyebut pakai PPN, false jika menyebut tanpa PPN, selain itu kosongkan.
 - Akun kas: pendapatan 4-1001 (jasa) atau 4-1002 (penjualan); beban 5-1001 (operasional), 5-1002 (gaji), 5-1004 (lain-lain). Kosongkan jika ragu.`;
@@ -229,6 +230,8 @@ export function sanitizeIntent(
         if (noPrice) return clarify(`Berapa harga satuan untuk "${noPrice.description}"?`);
       }
       const clientAddress = toSmartTitleCase(toStr(d.clientAddress));
+      const sphModel =
+        d.sphModel === 'model_2' || d.sphModel === 'model_1' ? d.sphModel : undefined;
       return {
         intent,
         data: {
@@ -237,6 +240,10 @@ export function sanitizeIntent(
           unitPriceAdjustment,
           clientName,
           clientAddress: clientAddress || undefined,
+          sphModel,
+          permintaanNo: d.permintaanNo ? toStr(d.permintaanNo) : undefined,
+          permintaanDate: toDate(d.permintaanDate),
+          permintaanBagian: d.permintaanBagian ? toSmartTitleCase(toStr(d.permintaanBagian)) : undefined,
           items,
           poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,
           poDate: toDate(d.poDate),
@@ -251,11 +258,17 @@ export function sanitizeIntent(
       const items = Array.isArray(d.items) ? cleanItems(d.items, true) : undefined;
       const unitPriceAdjustment = sanitizeUnitPriceAdjustment(d.unitPriceAdjustment);
       const clientAddress = toSmartTitleCase(toStr(d.clientAddress));
+      const sphModel =
+        d.sphModel === 'model_2' || d.sphModel === 'model_1' ? d.sphModel : undefined;
       return {
         intent: 'update_draft',
         data: {
           clientName: d.clientName ? toSmartTitleCase(toStr(d.clientName)) : undefined,
           clientAddress: clientAddress || undefined,
+          sphModel,
+          permintaanNo: d.permintaanNo ? toStr(d.permintaanNo) : undefined,
+          permintaanDate: toDate(d.permintaanDate),
+          permintaanBagian: d.permintaanBagian ? toSmartTitleCase(toStr(d.permintaanBagian)) : undefined,
           items: items && items.length > 0 ? items : undefined,
           unitPriceAdjustment,
           poNumber: d.poNumber ? toUpperCode(toStr(d.poNumber)) : undefined,

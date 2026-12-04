@@ -43,6 +43,10 @@ export default function SuratPenawaranPage() {
   const [suratNo, setSuratNo] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
 
+  const [sphModel, setSphModel] = useState<'model_1' | 'model_2'>('model_1');
+  const [permintaanNo, setPermintaanNo] = useState('');
+  const [permintaanDate, setPermintaanDate] = useState('');
+  const [permintaanBagian, setPermintaanBagian] = useState('');
   const [lampiran, setLampiran] = useState('');
   const [hal, setHal] = useState('');
   const [syaratPenyerahan, setSyaratPenyerahan] = useState('');
@@ -208,6 +212,10 @@ export default function SuratPenawaranPage() {
         grand_total: calc.grandTotal,
         file_url: null,
         metadata: {
+          sphModel,
+          permintaanNo: sphModel === 'model_2' ? permintaanNo : undefined,
+          permintaanDate: sphModel === 'model_2' ? permintaanDate : undefined,
+          permintaanBagian: sphModel === 'model_2' ? permintaanBagian : undefined,
           lampiran,
           hal,
           syaratPenyerahan,
@@ -266,6 +274,10 @@ export default function SuratPenawaranPage() {
     grandTotal: calc.grandTotal,
     terbilang: calc.terbilang,
     penawaranMeta: {
+      sphModel,
+      permintaanNo: sphModel === 'model_2' ? permintaanNo : undefined,
+      permintaanDate: sphModel === 'model_2' ? permintaanDate : undefined,
+      permintaanBagian: sphModel === 'model_2' ? permintaanBagian : undefined,
       lampiran,
       hal,
       syaratPenyerahan,
@@ -433,6 +445,34 @@ export default function SuratPenawaranPage() {
             <h2 className="font-bold text-lg text-foreground">Informasi Surat Penawaran</h2>
           </div>
 
+          <div className="p-3.5 rounded-lg border border-border bg-muted/30 space-y-2">
+            <span className="block text-sm font-semibold text-foreground">Pilih Model SPH</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant={sphModel === 'model_1' ? 'default' : 'outline'}
+                className="justify-start h-auto py-2.5 px-3 text-left"
+                onClick={() => setSphModel('model_1')}
+              >
+                <div>
+                  <div className="font-semibold text-xs sm:text-sm">Model 1 (Standar)</div>
+                  <div className="text-[11px] opacity-80">Sub Total, Syarat Pengiriman &amp; Pimpinan</div>
+                </div>
+              </Button>
+              <Button
+                type="button"
+                variant={sphModel === 'model_2' ? 'default' : 'outline'}
+                className="justify-start h-auto py-2.5 px-3 text-left"
+                onClick={() => setSphModel('model_2')}
+              >
+                <div>
+                  <div className="font-semibold text-xs sm:text-sm">Model 2 (Dengan Permintaan)</div>
+                  <div className="text-[11px] opacity-80">Blok Permintaan, Total Garis Ganda &amp; Direktur</div>
+                </div>
+              </Button>
+            </div>
+          </div>
+
           <div className="flex flex-col sm:flex-row gap-2 p-3 rounded-lg border border-border bg-muted/40">
             <Input
               aria-label="Salin dari nomor dokumen atau nama klien"
@@ -503,6 +543,46 @@ export default function SuratPenawaranPage() {
                 placeholder="Terisi otomatis saat memilih klien"
               />
             </div>
+            {sphModel === 'model_2' && (
+              <div className="sm:col-span-2 p-3.5 rounded-lg border border-border bg-muted/20 space-y-3">
+                <p className="text-sm font-semibold text-foreground">Blok Permintaan (Model 2)</p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label htmlFor="sph-permintaan-no" className="block text-xs font-medium text-foreground">
+                      No. Permintaan
+                    </label>
+                    <Input
+                      id="sph-permintaan-no"
+                      placeholder="Misal: PR-001/XI/2026"
+                      value={permintaanNo}
+                      onChange={(e) => setPermintaanNo(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="sph-permintaan-date" className="block text-xs font-medium text-foreground">
+                      Tanggal Permintaan
+                    </label>
+                    <Input
+                      id="sph-permintaan-date"
+                      type="date"
+                      value={permintaanDate}
+                      onChange={(e) => setPermintaanDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="sph-permintaan-bagian" className="block text-xs font-medium text-foreground">
+                      Bagian
+                    </label>
+                    <Input
+                      id="sph-permintaan-bagian"
+                      placeholder="Misal: Teknik / Pengadaan"
+                      value={permintaanBagian}
+                      onChange={(e) => setPermintaanBagian(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="space-y-1.5">
               <label htmlFor="sph-lampiran" className="block text-sm font-medium text-foreground">
                 Lampiran
@@ -527,44 +607,44 @@ export default function SuratPenawaranPage() {
             </div>
             <div className="space-y-1.5 sm:col-span-2">
               <label htmlFor="sph-penyerahan" className="block text-sm font-medium text-foreground">
-                Syarat Penyerahan Barang
+                {sphModel === 'model_2' ? 'Franco' : 'Syarat Penyerahan Barang'}
               </label>
               <Input
                 id="sph-penyerahan"
-                placeholder="Misal: Franco gudang penerima"
+                placeholder={sphModel === 'model_2' ? 'Misal: Surabaya' : 'Misal: Franco gudang penerima'}
                 value={syaratPenyerahan}
                 onChange={(e) => setSyaratPenyerahan(e.target.value)}
               />
             </div>
             <div className="space-y-1.5 sm:col-span-2">
               <label htmlFor="sph-waktu" className="block text-sm font-medium text-foreground">
-                Waktu Pengiriman Barang
+                {sphModel === 'model_2' ? 'Time' : 'Waktu Pengiriman Barang'}
               </label>
               <Input
                 id="sph-waktu"
-                placeholder="Misal: 2 sampai 4 minggu setelah PO terbit"
+                placeholder={sphModel === 'model_2' ? 'Misal: 1 - 4 Minggu' : 'Misal: 2 sampai 4 minggu setelah PO terbit'}
                 value={waktuPengiriman}
                 onChange={(e) => setWaktuPengiriman(e.target.value)}
               />
             </div>
             <div className="space-y-1.5">
               <label htmlFor="sph-validity" className="block text-sm font-medium text-foreground">
-                Masa Berlaku Penawaran
+                {sphModel === 'model_2' ? 'Offer Validity' : 'Masa Berlaku Penawaran'}
               </label>
               <Input
                 id="sph-validity"
-                placeholder="Misal: 4 Minggu"
+                placeholder={sphModel === 'model_2' ? 'Misal: 2 Minggu' : 'Misal: 4 Minggu'}
                 value={offerValidity}
                 onChange={(e) => setOfferValidity(e.target.value)}
               />
             </div>
             <div className="space-y-1.5">
               <label htmlFor="sph-pembayaran" className="block text-sm font-medium text-foreground">
-                Termin Pembayaran
+                {sphModel === 'model_2' ? 'Pembayaran' : 'Termin Pembayaran'}
               </label>
               <Input
                 id="sph-pembayaran"
-                placeholder="Misal: 30 Hari setelah barang diterima"
+                placeholder={sphModel === 'model_2' ? 'Misal: 30 hari' : 'Misal: 30 Hari setelah barang diterima'}
                 value={pembayaran}
                 onChange={(e) => setPembayaran(e.target.value)}
               />
@@ -600,6 +680,10 @@ export default function SuratPenawaranPage() {
                 kopUrl={kopUrl}
                 pengirim={pengirim}
                 ppnRate={ppnRate}
+                sphModel={sphModel}
+                permintaanNo={permintaanNo}
+                permintaanDate={permintaanDate}
+                permintaanBagian={permintaanBagian}
                 lampiran={lampiran}
                 hal={hal}
                 syaratPenyerahan={syaratPenyerahan}

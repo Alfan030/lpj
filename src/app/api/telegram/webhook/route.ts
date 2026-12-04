@@ -294,6 +294,21 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
 
         if (data.startsWith('create:')) {
           const docType = data.split(':')[1] as DocType;
+          if (docType === 'penawaran') {
+            await db.upsertSession(chatId, user.id, 'create_penawaran', 'await_sph_model', {
+              docType: 'penawaran',
+              items: [],
+            });
+            await sendMessage(
+              chatId,
+              '📄 <b>Pilih Model Surat Penawaran (SPH)</b>\n\nSilakan pilih format SPH yang ingin dibuat:',
+              [
+                [{ text: '📄 Model 1 (Standar)', callback_data: 'sph_model:model_1' }],
+                [{ text: '🏭 Model 2 (Dengan Permintaan)', callback_data: 'sph_model:model_2' }],
+              ]
+            );
+            return Response.json({ ok: true });
+          }
           await db.upsertSession(chatId, user.id, `create_${docType}`, 'await_client', {
             docType,
             items: [],
@@ -302,6 +317,70 @@ export function createTelegramWebhookHandler(db: BotDbAdapter) {
             chatId,
             `📝 <b>Buat ${docType.replace('_', ' ').toUpperCase()}</b>\n\nMasukkan <b>Nama Perusahaan / Klien</b>:\n\n<i>Tip: Anda juga bisa langsung mengetik kalimat bebas, contoh "invoice PT Maju 10 kertas A4 @55000".</i>`
           );
+          return Response.json({ ok: true });
+        }
+
+        if (data.startsWith('sph_model:')) {
+          const chosenModel = data.split(':')[1] === 'model_2' ? 'model_2' : 'model_1';
+          const session = await db.getSession(chatId);
+          const pending = session?.draft_payload?.pendingPenawaranDraft;
+          if (pending) {
+            await sendDraftPreview(db, chatId, user, {
+              ...pending,
+              sphModel: chosenModel,
+              requestOrigin,
+            });
+            return Response.json({ ok: true });
+          }
+          await db.upsertSession(chatId, user.id, 'create_penawaran', 'await_client', {
+            docType: 'penawaran',
+            sphModel: chosenModel,
+            items: [],
+          });
+          await sendMessage(
+            chatId,
+            `📝 <b>Buat SURAT PENAWARAN (${chosenModel === 'model_2' ? 'Model 2 - Dengan Permintaan' : 'Model 1 - Standar'})</b>\n\nMasukkan <b>Nama Perusahaan / Klien</b>:\n\n<i>Tip: Anda juga bisa langsung mengetik kalimat bebas${chosenModel === 'model_2' ? ', misal "PT Maju, permintaan no PR-01 bagian teknik, 5 rol selang @200rb"' : ''}.</i>`
+          );
+          return Response.json({ ok: true });
+        }
+
+        if (data.startsWith('toggle_sph_model:')) {
+          const targetDraftId = data.slice('toggle_sph_model:'.length);
+          const session = await db.getSession(chatId);
+          const curDraft = (session?.draft_payload?.currentDraft ||
+            (await db.getDraftRenderPayload(targetDraftId))) as RenderDocPayload | null;
+          if (!curDraft) {
+            await sendMessage(chatId, '⚠️ Draft tidak ditemukan.');
+            return Response.json({ ok: true });
+          }
+          const nextModel: 'model_1' | 'model_2' =
+            curDraft.penawaranMeta?.sphModel === 'model_2' ? 'model_1' : 'model_2';
+          const company = await db.getCompanySettings();
+          const calc = calculateInvoice({
+            items: curDraft.items,
+            isPkp: company.isPkp,
+            ppnMode: curDraft.ppnAmount > 0 ? 11 : 0,
+            salesDiscount: curDraft.salesDiscount,
+          });
+          await sendDraftPreview(db, chatId, user, {
+            docType: 'penawaran',
+            clientName: curDraft.clientName,
+            clientAddress: curDraft.clientAddress,
+            poNumber: curDraft.poNumber,
+            poDate: curDraft.poDate,
+            sphModel: nextModel,
+            permintaanNo: curDraft.penawaranMeta?.permintaanNo,
+            permintaanDate: curDraft.penawaranMeta?.permintaanDate,
+            permintaanBagian: curDraft.penawaranMeta?.permintaanBagian,
+            items: curDraft.items,
+            calc,
+            extraLines: [`🔄 Model SPH diubah ke <b>${nextModel === 'model_2' ? 'Model 2 (Dengan Permintaan)' : 'Model 1 (Standar)'}</b>.`],
+            requestOrigin,
+            existingDraftId: targetDraftId,
+            existingDocNumber: curDraft.docNumber,
+            existingDocDate: curDraft.docDate,
+            existingClientNpwp: curDraft.clientNpwp,
+          });
           return Response.json({ ok: true });
         }
 
@@ -752,6 +831,10 @@ interface DraftInput {
   clientAddress?: string;
   poNumber?: string;
   poDate?: string;
+  sphModel?: 'model_1' | 'model_2';
+  permintaanNo?: string;
+  permintaanDate?: string;
+  permintaanBagian?: string;
   items: { description: string; qty: number; unit?: string; unitPrice: number; notes?: string }[];
   calc: ReturnType<typeof calculateInvoice>;
   extraLines?: string[];
@@ -836,9 +919,25 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
 
     const poNumber = input.poNumber ? toUpperCode(input.poNumber) : undefined;
     const poDate = input.poDate || undefined;
+    const sphModel: 'model_1' | 'model_2' = input.sphModel === 'model_2' ? 'model_2' : 'model_1';
+    const docMeta =
+      input.docType === 'penawaran'
+        ? {
+            sphModel,
+            permintaanNo: input.permintaanNo,
+            permintaanDate: input.permintaanDate,
+            permintaanBagian: input.permintaanBagian,
+          }
+        : undefined;
     const itemsWithMeta = normalizedItems.map((it, idx) =>
       idx === 0
-        ? { ...it, _poNumber: poNumber, _poDate: poDate, _clientAddress: clientAddress }
+        ? {
+            ...it,
+            _poNumber: poNumber,
+            _poDate: poDate,
+            _clientAddress: clientAddress,
+            ...(docMeta ? { _sphModel: sphModel, _docMeta: docMeta } : {}),
+          }
         : it
     );
 
@@ -860,25 +959,33 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
       ppnAmount: isSj ? 0 : input.calc.ppnAmount,
       grandTotal: isSj ? 0 : input.calc.grandTotal,
       terbilang: isSj ? 'Nol Rupiah' : input.calc.terbilang || terbilangRupiah(input.calc.grandTotal),
+      penawaranMeta: docMeta,
     };
 
     try {
       const admin = getAdminClient();
       if (admin) {
-        await admin
+        const updateBody: any = {
+          client_id: clientId,
+          client_name: resolvedClientName,
+          client_npwp: clientNpwp || null,
+          items: itemsWithMeta,
+          subtotal: doc.subtotal,
+          sales_discount: doc.salesDiscount,
+          dpp_nilai_lain: doc.dppNilaiLain,
+          ppn_amount: doc.ppnAmount,
+          grand_total: doc.grandTotal,
+          sph_model: sphModel,
+          doc_meta: docMeta || {},
+        };
+        const { error: updErr } = await admin
           .from('transaction_documents')
-          .update({
-            client_id: clientId,
-            client_name: resolvedClientName,
-            client_npwp: clientNpwp || null,
-            items: itemsWithMeta,
-            subtotal: doc.subtotal,
-            sales_discount: doc.salesDiscount,
-            dpp_nilai_lain: doc.dppNilaiLain,
-            ppn_amount: doc.ppnAmount,
-            grand_total: doc.grandTotal,
-          })
+          .update(updateBody)
           .eq('id', draftId);
+        if (updErr) {
+          const { sph_model, doc_meta, ...fallbackUpd } = updateBody;
+          await admin.from('transaction_documents').update(fallbackUpd).eq('id', draftId);
+        }
       }
     } catch {
       // Tetap lanjutkan dengan state sesi terbaru
@@ -890,6 +997,10 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
       clientAddress: input.clientAddress,
       poNumber: input.poNumber,
       poDate: input.poDate,
+      sphModel: input.sphModel,
+      permintaanNo: input.permintaanNo,
+      permintaanDate: input.permintaanDate,
+      permintaanBagian: input.permintaanBagian,
       items: normalizedItems,
       ...input.calc,
       createdBy: user.id,
@@ -912,8 +1023,19 @@ async function sendDraftPreview(db: BotDbAdapter, chatId: number, user: BotDbUse
 
   const isSj = input.docType === 'surat_jalan';
   const isSp = input.docType === 'penawaran';
+  const currentSphModel = doc.penawaranMeta?.sphModel === 'model_2' ? 'model_2' : 'model_1';
   const buttons: InlineButton[][] = [
     [{ text: '✅ Approve, Simpan & Kirim PDF + Excel', callback_data: `approve:${draftId}` }],
+    ...(isSp
+      ? [
+          [
+            {
+              text: currentSphModel === 'model_2' ? '🔄 Ganti ke Model 1 (Standar)' : '🔄 Ganti ke Model 2 (Permintaan)',
+              callback_data: `toggle_sph_model:${draftId}`,
+            },
+          ],
+        ]
+      : []),
     [{ text: '🗑️ Batalkan Draft', callback_data: 'cancel' }],
   ];
   const extra = (input.extraLines || []).filter(Boolean).map(esc);
@@ -1200,6 +1322,9 @@ async function handleAiMessage(
         });
         await sendMessage(chatId, agentRes.reply, [
           [{ text: '✅ Approve, Simpan & Kirim PDF + Excel', callback_data: `approve:${agentRes.draft.id}` }],
+          ...(agentRes.draft.docType === 'penawaran'
+            ? [[{ text: '🔄 Ganti ke Model 1 / 2', callback_data: `toggle_sph_model:${agentRes.draft.id}` }]]
+            : []),
           [{ text: '❌ Batal', callback_data: 'menu:main' }],
         ]);
         return;
@@ -1438,6 +1563,59 @@ async function handleAiMessage(
       if (data.deliveryDate) extraLines.push(`Tanggal kirim: ${data.deliveryDate}`);
       if (data.notes) extraLines.push(`Catatan: ${data.notes}`);
       for (const w of calc.warnings) extraLines.push(w);
+
+      if (docType === 'penawaran') {
+        const autoModel2 = /\b(model\s*2|permintaan|bagian)\b/i.test(text || '');
+        const resolvedSphModel: 'model_1' | 'model_2' | undefined =
+          data.sphModel ||
+          (autoModel2 ? 'model_2' : undefined) ||
+          (session?.draft_payload?.sphModel as 'model_1' | 'model_2' | undefined);
+
+        if (!resolvedSphModel) {
+          await db.upsertSession(chatId, user.id, 'create_penawaran', 'await_sph_model', {
+            pendingPenawaranDraft: {
+              docType: 'penawaran',
+              clientName: resolvedClientName,
+              clientAddress: resolvedClientAddress,
+              poNumber: resolvedPoNumber,
+              poDate: resolvedPoDate,
+              permintaanNo: data.permintaanNo,
+              permintaanDate: data.permintaanDate,
+              permintaanBagian: data.permintaanBagian,
+              items: normalizedResolvedItems,
+              calc,
+              extraLines,
+            },
+          });
+          await sendMessage(
+            chatId,
+            `📄 <b>Pilih Model Surat Penawaran untuk ${esc(resolvedClientName)}</b>\n\nPilih format SPH terlebih dahulu:`,
+            [
+              [{ text: '📄 Model 1 (Standar)', callback_data: 'sph_model:model_1' }],
+              [{ text: '🏭 Model 2 (Dengan Permintaan)', callback_data: 'sph_model:model_2' }],
+            ]
+          );
+          return;
+        }
+
+        await sendDraftPreview(db, chatId, user, {
+          docType,
+          clientName: resolvedClientName,
+          clientAddress: resolvedClientAddress,
+          poNumber: resolvedPoNumber,
+          poDate: resolvedPoDate,
+          sphModel: resolvedSphModel,
+          permintaanNo: data.permintaanNo,
+          permintaanDate: data.permintaanDate,
+          permintaanBagian: data.permintaanBagian,
+          items: normalizedResolvedItems,
+          calc,
+          extraLines,
+          requestOrigin,
+        });
+        return;
+      }
+
       await sendDraftPreview(db, chatId, user, {
         docType,
         clientName: resolvedClientName,

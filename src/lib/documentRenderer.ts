@@ -30,6 +30,10 @@ export interface RenderDocPayload {
   grandTotal: number;
   terbilang: string;
   penawaranMeta?: {
+    sphModel?: 'model_1' | 'model_2';
+    permintaanNo?: string;
+    permintaanDate?: string;
+    permintaanBagian?: string;
     lampiran?: string;
     hal?: string;
     syaratPenyerahan?: string;
@@ -122,6 +126,7 @@ export function createDocumentImageResponse(
   const serifFonts = getSerifFonts();
   const isSj = doc.docType === 'surat_jalan';
   const isSp = doc.docType === 'penawaran';
+  const isSpModel2 = isSp && doc.penawaranMeta?.sphModel === 'model_2';
   const formattedDate = formatDateIndo(doc.docDate);
 
   const compName = (branding?.companyName || doc.companyName || 'PT. LONTAR PRATAMA JAYA').toUpperCase();
@@ -390,7 +395,11 @@ export function createDocumentImageResponse(
       React.createElement(
         'div',
         { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 8 } },
-        React.createElement('div', { style: { display: 'flex' } }, isSp ? doc.docNumber : `No : ${doc.docNumber}`),
+        React.createElement(
+          'div',
+          { style: { display: 'flex' } },
+          isSp && !isSpModel2 ? doc.docNumber : `No : ${doc.docNumber}`
+        ),
         React.createElement('div', { style: { display: 'flex' } }, `Surabaya, ${formattedDate}`)
       ),
       // Judul Tengah
@@ -439,13 +448,37 @@ export function createDocumentImageResponse(
                 React.createElement('span', { style: { display: 'flex' } }, doc.poDate ? formatDateIndo(doc.poDate) : '-')
               )
             )
+          : isSpModel2
+          ? React.createElement(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', width: '38%' } },
+              React.createElement('div', { style: { fontWeight: 700, display: 'flex' } }, 'Permintaan'),
+              ...[
+                ['No.', doc.penawaranMeta?.permintaanNo || '-'],
+                [
+                  'Tanggal',
+                  doc.penawaranMeta?.permintaanDate ? formatDateIndo(doc.penawaranMeta.permintaanDate) : '-',
+                ],
+                ['Bagian', doc.penawaranMeta?.permintaanBagian || '-'],
+              ].map(([lbl, val]) =>
+                React.createElement(
+                  'div',
+                  { key: lbl, style: { marginTop: 2, display: 'flex' } },
+                  React.createElement('span', { style: { width: 54, display: 'flex' } }, lbl),
+                  React.createElement('span', { style: { width: 10, display: 'flex' } }, ':'),
+                  React.createElement('span', { style: { display: 'flex' } }, val)
+                )
+              )
+            )
           : null
       ),
       isSp
         ? React.createElement(
             'div',
             { style: { fontSize: 12, marginBottom: 6, display: 'flex' } },
-            'Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :'
+            isSpModel2
+              ? 'Dengan ini kami memberikan penawaran sebagai berikut :'
+              : 'Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :'
           )
         : null,
       // Tabel Fixed Height
@@ -522,24 +555,63 @@ export function createDocumentImageResponse(
             { style: { display: 'flex', flexDirection: 'column', border: '1px solid #262e38', borderTop: 'none', fontSize: 11.5 } },
             React.createElement(
               'div',
-              { style: { display: 'flex', borderBottom: '1px solid #262e38', fontWeight: 700 } },
-              React.createElement('div', { style: { flex: 1, padding: '5px 12px', justifyContent: 'flex-end', fontStyle: 'italic', borderRight: '1px solid #262e38', display: 'flex' } }, 'Sub Total'),
-              React.createElement('div', { style: { width: 124, padding: '5px 6px', display: 'flex' } }, renderRpSplit(doc.subtotal))
+              {
+                style: {
+                  display: 'flex',
+                  borderBottom: isSpModel2 ? '3px double #262e38' : '1px solid #262e38',
+                  fontWeight: 700,
+                },
+              },
+              React.createElement(
+                'div',
+                {
+                  style: {
+                    flex: 1,
+                    padding: '5px 12px',
+                    justifyContent: isSpModel2 ? 'center' : 'flex-end',
+                    fontStyle: isSpModel2 ? 'normal' : 'italic',
+                    borderRight: '1px solid #262e38',
+                    display: 'flex',
+                  },
+                },
+                isSpModel2 ? 'Total' : 'Sub Total'
+              ),
+              React.createElement(
+                'div',
+                {
+                  style: {
+                    width: 124,
+                    padding: '5px 6px',
+                    fontStyle: isSpModel2 ? 'italic' : 'normal',
+                    display: 'flex',
+                  },
+                },
+                renderRpSplit(doc.subtotal)
+              )
             ),
             React.createElement(
               'div',
               { style: { display: 'flex', flexDirection: 'column', padding: '8px 10px', borderBottom: '1px solid #262e38', gap: 3 } },
-              ...[
-                ['Syarat Pengiriman', doc.penawaranMeta?.syaratPenyerahan || 'Harga franco Surabaya'],
-                ['Waktu Pengiriman', doc.penawaranMeta?.waktuPengiriman || '1-2 Minggu'],
-                ['Pembayaran', doc.penawaranMeta?.pembayaran || '30 Hr'],
-                ['Batas Penawaran', doc.penawaranMeta?.offerValidity || '2 Minggu'],
-                ['Exclude', 'PPN 11%'],
-              ].map(([label, val]) =>
+              ...(isSpModel2
+                ? [
+                    ['Harga belum termasuk', 'PPN 11%'],
+                    ['Franco', doc.penawaranMeta?.syaratPenyerahan || 'Surabaya'],
+                    ['Time', doc.penawaranMeta?.waktuPengiriman || '1 - 4 Minggu'],
+                    ['Pembayaran', doc.penawaranMeta?.pembayaran || '30 hari'],
+                    ['Offer Validity', doc.penawaranMeta?.offerValidity || '2 Minggu'],
+                  ]
+                : [
+                    ['Syarat Pengiriman', doc.penawaranMeta?.syaratPenyerahan || 'Harga franco Surabaya'],
+                    ['Waktu Pengiriman', doc.penawaranMeta?.waktuPengiriman || '1-2 Minggu'],
+                    ['Pembayaran', doc.penawaranMeta?.pembayaran || '30 Hr'],
+                    ['Batas Penawaran', doc.penawaranMeta?.offerValidity || '2 Minggu'],
+                    ['Exclude', 'PPN 11%'],
+                  ]
+              ).map(([label, val]) =>
                 React.createElement(
                   'div',
                   { key: label, style: { display: 'flex', alignItems: 'flex-start' } },
-                  React.createElement('div', { style: { width: 128, display: 'flex' } }, label),
+                  React.createElement('div', { style: { width: 136, display: 'flex' } }, label),
                   React.createElement('div', { style: { width: 12, display: 'flex' } }, ':'),
                   React.createElement('div', { style: { flex: 1, display: 'flex' } }, val)
                 )
@@ -548,12 +620,12 @@ export function createDocumentImageResponse(
             React.createElement(
               'div',
               { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', width: 170, padding: '12px 16px' } },
-              React.createElement('div', { style: { display: 'flex' } }, 'Hormat Kami'),
+              React.createElement('div', { style: { fontWeight: isSpModel2 ? 700 : 400, display: 'flex' } }, isSpModel2 ? 'Direktur' : 'Hormat Kami'),
               sigSrc
                 ? React.createElement('img', { src: sigSrc, style: { height: 48, objectFit: 'contain', marginTop: 4 } })
                 : React.createElement('div', { style: { height: 48, display: 'flex' } }),
               React.createElement('div', { style: { fontWeight: 700, marginTop: 4, display: 'flex' } }, `( ${directorName} )`),
-              React.createElement('div', { style: { fontSize: 11, display: 'flex' } }, 'Pimpinan')
+              !isSpModel2 ? React.createElement('div', { style: { fontSize: 11, display: 'flex' } }, 'Pimpinan') : null
             )
           )
         : React.createElement(

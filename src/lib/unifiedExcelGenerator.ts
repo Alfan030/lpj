@@ -370,6 +370,7 @@ async function buildInvoiceOrPenawaranSheet(
   stampImg: LoadedExcelImage | null
 ) {
   const isSp = d.docType === 'penawaran';
+  const isSpModel2 = isSp && d.sphModel === 'model_2';
   const co = d.company || {};
   const compName = (co.companyName || 'PT. LONTAR PRATAMA JAYA').toUpperCase();
   const compAddr = co.address || 'Jl. Candi Lontar Tengah XII / 22 Blok 43-J Surabaya';
@@ -458,7 +459,7 @@ async function buildInvoiceOrPenawaranSheet(
 
   // Baris 6: Nomor & Tanggal (merge A6:D6 agar nomor surat tidak terpotong)
   ws.mergeCells('A6:D6');
-  ws.getCell('A6').value = isSp ? d.docNumber : `No : ${d.docNumber}`;
+  ws.getCell('A6').value = isSp && !isSpModel2 ? d.docNumber : `No : ${d.docNumber}`;
   ws.getCell('A6').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
 
   ws.mergeCells('E6:F6');
@@ -521,9 +522,32 @@ async function buildInvoiceOrPenawaranSheet(
     ws.getCell('E10').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
     ws.getCell('F10').value = `: ${d.poDateText || '-'}`;
     ws.getCell('F10').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+  } else if (isSpModel2) {
+    ws.mergeCells('E8:F8');
+    ws.getCell('E8').value = 'Permintaan';
+    ws.getCell('E8').font = { name: FONT_NAME, size: 9.5, bold: true, color: { argb: INK_ARGB } };
+
+    ws.getCell('E9').value = 'No.';
+    ws.getCell('E9').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+    ws.getCell('F9').value = `: ${d.permintaanNo || '-'}`;
+    ws.getCell('F9').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+
+    ws.getCell('E10').value = 'Tanggal';
+    ws.getCell('E10').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+    ws.getCell('F10').value = `: ${d.permintaanDateText || '-'}`;
+    ws.getCell('F10').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+
+    ws.getCell('E11').value = 'Bagian';
+    ws.getCell('E11').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+    ws.getCell('F11').value = `: ${d.permintaanBagian || '-'}`;
+    ws.getCell('F11').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
   }
 
-  if (isSp) {
+  if (isSpModel2) {
+    ws.mergeCells('A12:F12');
+    ws.getCell('A12').value = 'Dengan ini kami memberikan penawaran sebagai berikut :';
+    ws.getCell('A12').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+  } else if (isSp) {
     ws.mergeCells('A11:F11');
     ws.getCell('A11').value = 'Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :';
     ws.getCell('A11').font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
@@ -532,7 +556,7 @@ async function buildInvoiceOrPenawaranSheet(
   }
 
   // Header Tabel
-  const hdrRow1 = 12;
+  const hdrRow1 = isSpModel2 ? 13 : 12;
   ws.getRow(hdrRow1).height = 22;
   ws.getCell(hdrRow1, 1).value = isSp ? 'NO.' : 'NO';
   ws.mergeCells(hdrRow1, 2, hdrRow1, 3);
@@ -622,24 +646,48 @@ async function buildInvoiceOrPenawaranSheet(
     const subRow = bodyEnd + 1;
     ws.getRow(subRow).height = 20;
     ws.mergeCells(subRow, 1, subRow, 5);
-    ws.getCell(subRow, 1).value = 'Sub Total';
-    ws.getCell(subRow, 1).font = { name: FONT_NAME, size: 10, bold: true, italic: true, color: { argb: INK_ARGB } };
-    ws.getCell(subRow, 1).alignment = { horizontal: 'right', vertical: 'middle' };
+    ws.getCell(subRow, 1).value = isSpModel2 ? 'Total' : 'Sub Total';
+    ws.getCell(subRow, 1).font = isSpModel2
+      ? { name: FONT_NAME, size: 10, bold: true, color: { argb: INK_ARGB } }
+      : { name: FONT_NAME, size: 10, bold: true, italic: true, color: { argb: INK_ARGB } };
+    ws.getCell(subRow, 1).alignment = {
+      horizontal: isSpModel2 ? 'center' : 'right',
+      vertical: 'middle',
+    };
 
     const subVal = ws.getCell(subRow, 6);
     subVal.value = { formula: `SUM(F${bodyStart}:F${bodyEnd})`, result: Math.round(d.subtotal) };
     subVal.numFmt = RP_FORMAT;
-    subVal.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: INK_ARGB } };
+    subVal.font = {
+      name: FONT_NAME,
+      size: 10,
+      bold: true,
+      italic: isSpModel2,
+      color: { argb: INK_ARGB },
+    };
     subVal.alignment = { horizontal: 'right', vertical: 'middle' };
     applyBoxBorder(ws, subRow, 1, subRow, 6, THIN_BORDER);
+    if (isSpModel2) {
+      applyRangeBorder(ws, subRow, 1, subRow, 6, {
+        bottom: { style: 'double', color: { argb: BORDER_ARGB } },
+      });
+    }
 
-    const terms: [string, string][] = [
-      ['Syarat Pengiriman', d.deliveryTerms || 'Harga franco Surabaya'],
-      ['Waktu Pengiriman', d.deliveryTime || '1-2 Minggu'],
-      ['Pembayaran', d.paymentTerms || '30 Hr'],
-      ['Batas Penawaran', d.validityTerms || '2 Minggu'],
-      ['Exclude', d.taxExcludeNote || 'PPN 11%'],
-    ];
+    const terms: [string, string][] = isSpModel2
+      ? [
+          ['Harga belum termasuk', d.taxExcludeNote || 'PPN 11%'],
+          ['Franco', d.deliveryTerms || 'Surabaya'],
+          ['Time', d.deliveryTime || '1 - 4 Minggu'],
+          ['Pembayaran', d.paymentTerms || '30 hari'],
+          ['Offer Validity', d.validityTerms || '2 Minggu'],
+        ]
+      : [
+          ['Syarat Pengiriman', d.deliveryTerms || 'Harga franco Surabaya'],
+          ['Waktu Pengiriman', d.deliveryTime || '1-2 Minggu'],
+          ['Pembayaran', d.paymentTerms || '30 Hr'],
+          ['Batas Penawaran', d.validityTerms || '2 Minggu'],
+          ['Exclude', d.taxExcludeNote || 'PPN 11%'],
+        ];
 
     const boxTop = subRow + 1;
     terms.forEach(([k, v], idx) => {
@@ -657,8 +705,13 @@ async function buildInvoiceOrPenawaranSheet(
 
     const sigHdrRow = termBottom + 1;
     ws.mergeCells(sigHdrRow, 1, sigHdrRow, 3);
-    ws.getCell(sigHdrRow, 1).value = 'Hormat Kami';
-    ws.getCell(sigHdrRow, 1).font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+    ws.getCell(sigHdrRow, 1).value = isSpModel2 ? 'Direktur' : 'Hormat Kami';
+    ws.getCell(sigHdrRow, 1).font = {
+      name: FONT_NAME,
+      size: 9.5,
+      bold: isSpModel2,
+      color: { argb: INK_ARGB },
+    };
     ws.getCell(sigHdrRow, 1).alignment = { horizontal: 'center' };
 
     const sigImgRow = sigHdrRow + 1;
@@ -684,13 +737,17 @@ async function buildInvoiceOrPenawaranSheet(
     ws.getCell(sigNameRow, 1).font = { name: FONT_NAME, size: 9.5, bold: true, underline: true, color: { argb: INK_ARGB } };
     ws.getCell(sigNameRow, 1).alignment = { horizontal: 'center' };
 
-    const sigRoleRow = sigNameRow + 1;
-    ws.mergeCells(sigRoleRow, 1, sigRoleRow, 3);
-    ws.getCell(sigRoleRow, 1).value = 'Pimpinan';
-    ws.getCell(sigRoleRow, 1).font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
-    ws.getCell(sigRoleRow, 1).alignment = { horizontal: 'center' };
+    let boxEndRow = sigNameRow;
+    if (!isSpModel2) {
+      const sigRoleRow = sigNameRow + 1;
+      ws.mergeCells(sigRoleRow, 1, sigRoleRow, 3);
+      ws.getCell(sigRoleRow, 1).value = 'Pimpinan';
+      ws.getCell(sigRoleRow, 1).font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+      ws.getCell(sigRoleRow, 1).alignment = { horizontal: 'center' };
+      boxEndRow = sigRoleRow;
+    }
 
-    applyBoxBorder(ws, boxTop, 1, sigRoleRow, 6, THIN_BORDER);
+    applyBoxBorder(ws, boxTop, 1, boxEndRow, 6, THIN_BORDER);
     return;
   }
 

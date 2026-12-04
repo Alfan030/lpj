@@ -16,6 +16,10 @@ interface SuratPenawaranA4TemplateProps {
   kopUrl: string | null;
   pengirim: string;
   ppnRate?: number;
+  sphModel?: 'model_1' | 'model_2';
+  permintaanNo?: string;
+  permintaanDate?: string;
+  permintaanBagian?: string;
   lampiran?: string;
   hal?: string;
   syaratPenyerahan?: string;
@@ -47,6 +51,10 @@ export function SuratPenawaranA4Template({
   date,
   pengirim,
   ppnRate = 11,
+  sphModel = 'model_1',
+  permintaanNo,
+  permintaanDate,
+  permintaanBagian,
   syaratPenyerahan,
   waktuPengiriman,
   offerValidity,
@@ -75,13 +83,29 @@ export function SuratPenawaranA4Template({
   const phoneText = companySettings.phone || '085101423118 - 081333236454';
   const emailText = companySettings.email || 'lontarpratamajaya@gmail.com';
 
-  const terms: [string, string][] = [
-    ['Syarat Pengiriman', syaratPenyerahan || 'Harga franco Surabaya'],
-    ['Waktu Pengiriman', waktuPengiriman || '1-2 Minggu'],
-    ['Pembayaran', pembayaran || '30 Hr'],
-    ['Batas Penawaran', offerValidity || '2 Minggu'],
-    ['Exclude', ppnRate > 0 ? `PPN ${ppnRate}%` : 'Non-PPN (0%)'],
-  ];
+  const isModel2 = sphModel === 'model_2';
+  const formattedPermintaanDate = permintaanDate
+    ? (() => {
+        const d = new Date(permintaanDate);
+        return Number.isNaN(d.getTime()) ? permintaanDate : format(d, 'dd MMMM yyyy', { locale: id });
+      })()
+    : '-';
+
+  const terms: [string, string][] = isModel2
+    ? [
+        ['Harga belum termasuk', ppnRate > 0 ? `PPN ${ppnRate}%` : 'Non-PPN (0%)'],
+        ['Franco', syaratPenyerahan || 'Surabaya'],
+        ['Time', waktuPengiriman || '1 - 4 Minggu'],
+        ['Pembayaran', pembayaran || '30 hari'],
+        ['Offer Validity', offerValidity || '2 Minggu'],
+      ]
+    : [
+        ['Syarat Pengiriman', syaratPenyerahan || 'Harga franco Surabaya'],
+        ['Waktu Pengiriman', waktuPengiriman || '1-2 Minggu'],
+        ['Pembayaran', pembayaran || '30 Hr'],
+        ['Batas Penawaran', offerValidity || '2 Minggu'],
+        ['Exclude', ppnRate > 0 ? `PPN ${ppnRate}%` : 'Non-PPN (0%)'],
+      ];
 
   return (
     <div
@@ -117,7 +141,7 @@ export function SuratPenawaranA4Template({
 
       {/* Nomor & Tanggal */}
       <div className="flex justify-between items-center text-[12px] mb-2">
-        <div>{suratNo || '-'}</div>
+        <div>{isModel2 ? `No : ${suratNo || '-'}` : suratNo || '-'}</div>
         <div>Surabaya, {formattedDate}</div>
       </div>
 
@@ -128,25 +152,53 @@ export function SuratPenawaranA4Template({
         </h3>
       </div>
 
-      {/* Quote To */}
-      <div className="text-[12px] mb-3">
-        <p>Quote To :</p>
-        <p className="font-bold mt-0.5">{clientDisplay}</p>
-        <p className="text-[11px] mt-0.5 max-w-[300px] leading-snug">
-          {(() => {
-            const addr = splitAddressForUnderline(clientAddr);
-            return (
-              <>
-                {addr.streetLine ? <span className="block">{addr.streetLine}</span> : null}
-                <span className="underline underline-offset-2">{addr.cityAndAboveLine}</span>
-              </>
-            );
-          })()}
-        </p>
+      {/* Quote To (+ Permintaan untuk Model 2) */}
+      <div className="flex justify-between items-start text-[12px] mb-3 gap-4">
+        <div className={isModel2 ? 'w-[56%]' : 'w-full'}>
+          <p>Quote To :</p>
+          <p className="font-bold mt-0.5">{clientDisplay}</p>
+          <p className="text-[11px] mt-0.5 max-w-[300px] leading-snug">
+            {(() => {
+              const addr = splitAddressForUnderline(clientAddr);
+              return (
+                <>
+                  {addr.streetLine ? <span className="block">{addr.streetLine}</span> : null}
+                  <span className="underline underline-offset-2">{addr.cityAndAboveLine}</span>
+                </>
+              );
+            })()}
+          </p>
+        </div>
+        {isModel2 && (
+          <div className="w-[38%] text-[11.5px]">
+            <p className="font-bold mb-0.5">Permintaan</p>
+            <table className="border-collapse w-full">
+              <tbody>
+                <tr>
+                  <td className="w-16 py-0.5">No.</td>
+                  <td className="w-3 text-center py-0.5">:</td>
+                  <td className="py-0.5">{permintaanNo || '-'}</td>
+                </tr>
+                <tr>
+                  <td className="w-16 py-0.5">Tanggal</td>
+                  <td className="w-3 text-center py-0.5">:</td>
+                  <td className="py-0.5">{formattedPermintaanDate}</td>
+                </tr>
+                <tr>
+                  <td className="w-16 py-0.5">Bagian</td>
+                  <td className="w-3 text-center py-0.5">:</td>
+                  <td className="py-0.5">{permintaanBagian || '-'}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <p className="text-[11.5px] mb-1.5">
-        Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :
+        {isModel2
+          ? 'Dengan ini kami memberikan penawaran sebagai berikut :'
+          : 'Dengan ini kami memberikan penawaran harga atas barang sebagai berikut :'}
       </p>
 
       {/* Tabel Fixed Height */}
@@ -205,12 +257,20 @@ export function SuratPenawaranA4Template({
         </table>
       </div>
 
-      {/* Baris Sub Total */}
-      <div className="flex border border-t-0 border-[#262e38] text-[12px]">
-        <div className="flex-1 px-4 py-1 text-right font-bold italic border-r border-[#262e38]">
-          Sub Total
+      {/* Baris Sub Total / Total */}
+      <div
+        className={`flex border border-t-0 border-[#262e38] text-[12px] ${
+          isModel2 ? 'border-b-[3px] border-b-double' : ''
+        }`}
+      >
+        <div
+          className={`flex-1 px-4 py-1 font-bold border-r border-[#262e38] ${
+            isModel2 ? 'text-center' : 'text-right italic'
+          }`}
+        >
+          {isModel2 ? 'Total' : 'Sub Total'}
         </div>
-        <div className="w-[118px] px-2 py-1 font-bold">
+        <div className={`w-[118px] px-2 py-1 font-bold ${isModel2 ? 'italic' : ''}`}>
           <RpCell amount={calc.dppKomersial} />
         </div>
       </div>
@@ -222,7 +282,7 @@ export function SuratPenawaranA4Template({
             <tbody>
               {terms.map(([k, v]) => (
                 <tr key={k} className="align-top">
-                  <td className="w-36 py-0.5">{k}</td>
+                  <td className="w-40 py-0.5">{k}</td>
                   <td className="w-4 text-center py-0.5">:</td>
                   <td className="py-0.5">{v}</td>
                 </tr>
@@ -233,7 +293,7 @@ export function SuratPenawaranA4Template({
 
         <div className="px-6 py-3 min-h-[145px] flex items-center">
           <div className="w-40 text-center">
-            <p>Hormat Kami</p>
+            <p className={isModel2 ? 'font-bold' : ''}>{isModel2 ? 'Direktur' : 'Hormat Kami'}</p>
             <div className="h-16 flex items-center justify-center my-1">
               {ttdUrl ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
@@ -247,7 +307,7 @@ export function SuratPenawaranA4Template({
               ) : null}
             </div>
             <p className="font-bold">( {companySettings.director_name || pengirim || 'M. SOLEH'} )</p>
-            <p className="text-[11px]">Pimpinan</p>
+            {!isModel2 && <p className="text-[11px]">Pimpinan</p>}
           </div>
         </div>
       </div>
