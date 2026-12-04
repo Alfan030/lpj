@@ -28,6 +28,35 @@ const MEDIUM_BORDER: Partial<ExcelJS.Border> = {
 interface LoadedExcelImage {
   base64: string;
   extension: 'png' | 'jpeg';
+  width?: number;
+  height?: number;
+}
+
+function parseImageDimensions(bytes: Uint8Array, ext: 'png' | 'jpeg'): { width?: number; height?: number } {
+  try {
+    if (ext === 'png' && bytes.byteLength >= 24) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      return { width: view.getUint32(16, false), height: view.getUint32(20, false) };
+    }
+    if (ext === 'jpeg') {
+      let i = 2;
+      while (i + 8 < bytes.byteLength) {
+        if (bytes[i] !== 0xff) { i++; continue; }
+        const marker = bytes[i + 1];
+        if (marker >= 0xc0 && marker <= 0xc3) {
+          const height = (bytes[i + 5] << 8) | bytes[i + 6];
+          const width = (bytes[i + 7] << 8) | bytes[i + 8];
+          return { width, height };
+        }
+        const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+        if (segLen < 2) break;
+        i += 2 + segLen;
+      }
+    }
+  } catch {
+    // Abaikan jika gagal membaca dimensi
+  }
+  return {};
 }
 
 async function fetchImageBytesForExcel(source?: string | null): Promise<Uint8Array | null> {
@@ -65,9 +94,12 @@ async function loadExcelImage(source?: string | null): Promise<LoadedExcelImage 
   const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8;
   const extension: 'png' | 'jpeg' | null = isPng ? 'png' : isJpg ? 'jpeg' : null;
   if (!extension) return null;
+  const dims = parseImageDimensions(bytes, extension);
   return {
     base64: Buffer.from(bytes).toString('base64'),
     extension,
+    width: dims.width,
+    height: dims.height,
   };
 }
 
@@ -142,26 +174,34 @@ async function buildSuratJalanSheet(
     { width: 34 },
   ];
 
+  ws.getRow(1).height = 22;
+  ws.getRow(2).height = 16;
+  ws.getRow(3).height = 14;
+  ws.getRow(4).height = 15;
+
   if (logoImg) {
     const id = wb.addImage({ base64: logoImg.base64, extension: logoImg.extension });
+    const ratio = logoImg.width && logoImg.height ? logoImg.width / Math.max(1, logoImg.height) : 1;
+    const drawH = 64;
+    const drawW = ratio > 1.2 ? Math.min(115, Math.round(drawH * ratio)) : Math.min(82, Math.round(drawH * ratio));
     ws.addImage(id, {
-      tl: { col: 0.15, row: 0.15 },
-      ext: { width: 54, height: 54 },
+      tl: { col: 0.1, row: 0.1 },
+      ext: { width: drawW, height: drawH },
     });
   }
 
   ws.getCell('C1').value = compName;
-  ws.getCell('C1').font = { name: FONT_NAME, size: 13, bold: true, color: { argb: NAVY_ARGB } };
+  ws.getCell('C1').font = { name: FONT_NAME, size: 15, bold: true, color: { argb: NAVY_ARGB } };
 
   ws.getCell('C2').value = compAddr;
-  ws.getCell('C2').font = { name: FONT_NAME, size: 8.5, color: { argb: NAVY_ARGB } };
+  ws.getCell('C2').font = { name: FONT_NAME, size: 9, color: { argb: NAVY_ARGB } };
   ws.getCell('C2').alignment = { wrapText: true, vertical: 'top' };
 
   ws.getCell('C3').value = compPhone.startsWith('Telp') ? compPhone : `Telp. ${compPhone}`;
-  ws.getCell('C3').font = { name: FONT_NAME, size: 8.5, color: { argb: NAVY_ARGB } };
+  ws.getCell('C3').font = { name: FONT_NAME, size: 9, color: { argb: NAVY_ARGB } };
 
   ws.getCell('C4').value = compEmail.startsWith('E-mail') ? compEmail : `E-mail : ${compEmail}`;
-  ws.getCell('C4').font = { name: FONT_NAME, size: 8.5, color: { argb: NAVY_ARGB } };
+  ws.getCell('C4').font = { name: FONT_NAME, size: 9, color: { argb: NAVY_ARGB } };
 
   ws.mergeCells('D1:E1');
   ws.getCell('D1').value = 'SURAT JALAN';
@@ -358,31 +398,61 @@ async function buildInvoiceOrPenawaranSheet(
     { width: 20 },
   ];
 
-  // Kop Surat (Logo di A1:B4, Teks Kop di C1:F4 agar tidak bertabrakan)
-  if (logoImg) {
+  // Kop Surat lebih besar & hampir penuh lebar kertas (persis PDF)
+  const logoRatio =
+    logoImg?.width && logoImg?.height ? logoImg.width / Math.max(1, logoImg.height) : 1;
+  const isWideBanner = Boolean(logoImg && logoRatio >= 2.6);
+
+  if (logoImg && isWideBanner) {
     const id = wb.addImage({ base64: logoImg.base64, extension: logoImg.extension });
+    const drawW = 700;
+    const drawH = Math.min(92, Math.round(drawW / logoRatio));
+    const perRowH = Math.max(18, Math.ceil((drawH + 6) / 4));
+    ws.getRow(1).height = perRowH;
+    ws.getRow(2).height = perRowH;
+    ws.getRow(3).height = perRowH;
+    ws.getRow(4).height = perRowH;
     ws.addImage(id, {
-      tl: { col: 0.15, row: 0.15 },
-      ext: { width: 58, height: 58 },
+      tl: { col: 0.05, row: 0.05 },
+      ext: { width: drawW, height: drawH },
     });
+    applyRangeBorder(ws, 4, 1, 4, 6, { bottom: MEDIUM_BORDER });
+  } else {
+    ws.getRow(1).height = 26;
+    ws.getRow(2).height = 16;
+    ws.getRow(3).height = 16;
+    ws.getRow(4).height = 16;
+
+    if (logoImg) {
+      const id = wb.addImage({ base64: logoImg.base64, extension: logoImg.extension });
+      const drawH = 74;
+      const drawW =
+        logoRatio > 1.2
+          ? Math.min(130, Math.round(drawH * logoRatio))
+          : Math.min(92, Math.round(drawH * logoRatio));
+      ws.addImage(id, {
+        tl: { col: 0.1, row: 0.1 },
+        ext: { width: drawW, height: drawH },
+      });
+    }
+
+    ws.mergeCells('C1:F1');
+    ws.getCell('C1').value = compName;
+    ws.getCell('C1').font = { name: FONT_NAME, size: 20, bold: true, color: { argb: NAVY_ARGB } };
+
+    ws.mergeCells('C2:F2');
+    ws.getCell('C2').value = compAddr;
+    ws.getCell('C2').font = { name: FONT_NAME, size: 10.5, color: { argb: NAVY_ARGB } };
+
+    ws.mergeCells('C3:F3');
+    ws.getCell('C3').value = compPhone.startsWith('Telp') ? compPhone : `Telp. ${compPhone}`;
+    ws.getCell('C3').font = { name: FONT_NAME, size: 10.5, color: { argb: NAVY_ARGB } };
+
+    ws.mergeCells('C4:F4');
+    ws.getCell('C4').value = compEmail.startsWith('E-mail') ? compEmail : `E-mail : ${compEmail}`;
+    ws.getCell('C4').font = { name: FONT_NAME, size: 10.5, color: { argb: NAVY_ARGB } };
+    applyRangeBorder(ws, 4, 1, 4, 6, { bottom: MEDIUM_BORDER });
   }
-
-  ws.mergeCells('C1:F1');
-  ws.getCell('C1').value = compName;
-  ws.getCell('C1').font = { name: FONT_NAME, size: 15, bold: true, color: { argb: NAVY_ARGB } };
-
-  ws.mergeCells('C2:F2');
-  ws.getCell('C2').value = compAddr;
-  ws.getCell('C2').font = { name: FONT_NAME, size: 9.5, color: { argb: NAVY_ARGB } };
-
-  ws.mergeCells('C3:F3');
-  ws.getCell('C3').value = compPhone.startsWith('Telp') ? compPhone : `Telp. ${compPhone}`;
-  ws.getCell('C3').font = { name: FONT_NAME, size: 9.5, color: { argb: NAVY_ARGB } };
-
-  ws.mergeCells('C4:F4');
-  ws.getCell('C4').value = compEmail.startsWith('E-mail') ? compEmail : `E-mail : ${compEmail}`;
-  ws.getCell('C4').font = { name: FONT_NAME, size: 9.5, color: { argb: NAVY_ARGB } };
-  applyRangeBorder(ws, 4, 1, 4, 6, { bottom: MEDIUM_BORDER });
 
   ws.getRow(5).height = 8;
 
@@ -574,12 +644,12 @@ async function buildInvoiceOrPenawaranSheet(
     const boxTop = subRow + 1;
     terms.forEach(([k, v], idx) => {
       const tr = boxTop + idx;
-      ws.mergeCells(tr, 1, tr, 2);
+      ws.mergeCells(tr, 1, tr, 3);
       ws.getCell(tr, 1).value = k;
       ws.getCell(tr, 1).font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
-      ws.mergeCells(tr, 3, tr, 6);
-      ws.getCell(tr, 3).value = `: ${v}`;
-      ws.getCell(tr, 3).font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
+      ws.mergeCells(tr, 4, tr, 6);
+      ws.getCell(tr, 4).value = `: ${v}`;
+      ws.getCell(tr, 4).font = { name: FONT_NAME, size: 9.5, color: { argb: INK_ARGB } };
     });
 
     const termBottom = boxTop + terms.length - 1;
